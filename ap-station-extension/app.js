@@ -53,7 +53,7 @@
   }
 
   // แก้ข้อมูลที่แชร์ → ให้ background ซิงก์ (รวมการแก้ถี่ ๆ เป็นรอบเดียว)
-  const SYNCED = ['trips', 'stations', 'routes'];
+  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers'];
   let syncTimer = null;
   function kickSync() {
     if (!(db.settings.syncUrl && db.settings.syncKey) || typeof chrome === 'undefined' || !chrome.runtime) return;
@@ -208,6 +208,10 @@
       if (ch.trips) { db.trips = ch.trips.newValue || []; if ($('view-trips').classList.contains('active')) renderTrips(); }
       if (ch.gpsStatus) { db.gpsStatus = ch.gpsStatus.newValue; renderGpsPill(); }
       if (ch.syncStatus) { db.syncStatus = ch.syncStatus.newValue; renderGpsPill(); }
+      if (ch.bkDrivers) {   // รายชื่อคนขับที่ซิงก์จากเครื่องอื่น → อัปเดตตารางจองรถ (ไม่วาดกล่องจัดการใหม่ถ้ากำลังพิมพ์อยู่)
+        db.bkDrivers = ch.bkDrivers.newValue || [];
+        if ($('view-booking').classList.contains('active')) renderBooking({ keepMgr: !!($('bk-mgr-body') && $('bk-mgr-body').contains(document.activeElement)) });
+      }
       if (ch.syncMeta) db.syncMeta = ch.syncMeta.newValue;   // ตำแหน่งล่าสุดต่อทะเบียน (ใช้เป็นรายการทะเบียนในหน้า "จองรถ")
       if (ch.stations) {
         db.stations = ch.stations.newValue || [];
@@ -1158,7 +1162,7 @@
   });
 
   // ---------- จองรถ (นำเข้าภาพตารางจองของลูกค้า → จัดคันละ 12 CTN → ทะเบียน/คนขับ → Excel) ----------
-  // เก็บเฉพาะในเครื่องนี้ (db.bookings / db.bkDrivers / db.bkConfig) ไม่ซิงก์ขึ้นคลาวด์ เพราะฐานข้อมูลคนขับมีเบอร์โทรและเลขบัตรประชาชน
+  // db.bookings / db.bkConfig เก็บเฉพาะในเครื่องนี้ · db.bkDrivers (ฐานข้อมูลคนขับ มีเบอร์โทรและเลขบัตรประชาชน) ซิงก์ขึ้นฐานข้อมูลกลางให้ทั้งทีมใช้ร่วมกัน (lib/sync.js kind 'driver')
   let bkDate = todayStr();
   let bkOwnerFilter = '';   // ตัวกรองงานคุณในตาราง ('' = ทั้งหมด)
   const BK_MOVE_PIN = '1234';   // รหัสก่อนย้ายวันที่
@@ -1356,7 +1360,7 @@
   // ----- ฐานข้อมูลคนขับ / ทะเบียนรถ -----
   function renderBkManager() {
     const cfg = db.bkConfig, box = $('bk-mgr-body');
-    $('bk-mgr-sum').textContent = `· คนขับ ${db.bkDrivers.length} คน · ทะเบียนจาก GPS ${bkGpsPlates().length} คัน · ข้อมูลคนขับเก็บในเครื่องนี้เท่านั้น`;
+    $('bk-mgr-sum').textContent = `· คนขับ ${db.bkDrivers.length} คน · ทะเบียนจาก GPS ${bkGpsPlates().length} คัน · ${db.settings.syncUrl && db.settings.syncKey ? 'รายชื่อคนขับใช้ร่วมกันทั้งทีม' : 'ยังไม่ได้เปิดซิงก์ข้อมูลทีม — รายชื่อคนขับอยู่เครื่องนี้เท่านั้น'}`;
     box.innerHTML = `
       <div class="bk-mgr-grid">
         <div>
@@ -1376,7 +1380,7 @@
               <td><button class="bk-del" data-bk-d-del="${esc(x.id)}" title="ลบคนขับ">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">ยังไม่มีคนขับ — กด "เพิ่มคนขับ"</td></tr>'}
           </tbody></table></div>
           <div class="btn-row"><button class="btn" id="bk-d-add">+ เพิ่มคนขับ</button></div>
-          <p class="muted" style="margin-top:6px">ข้อมูลนี้เก็บเฉพาะในเครื่องนี้ (ไม่ซิงก์ขึ้นคลาวด์) แต่จะปรากฏในไฟล์ Excel ที่ส่งออก — ส่งต่อไฟล์เฉพาะผู้ที่เกี่ยวข้อง</p>
+          <p class="muted" style="margin-top:6px">รายชื่อคนขับ (รวมเบอร์โทร/เลขบัตร) <b>ซิงก์ขึ้นฐานข้อมูลกลางให้ทุกเครื่องในทีมใช้ร่วมกัน</b> เมื่อเปิดซิงก์ข้อมูลทีมแล้ว · แก้/ลบที่เครื่องไหน เครื่องอื่นเห็นตาม · ใครมี anon key เปิดอ่านได้ทั้งหมด จึงควรแจก key เฉพาะคนที่จำเป็น · ข้อมูลปรากฏในไฟล์ Excel/ภาพที่ส่งออก</p>
         </div>
       </div>`;
   }

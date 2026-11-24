@@ -4,8 +4,10 @@
 //   pos                = ตำแหน่งล่าสุดของรถแต่ละคัน เขียนโดยเครื่องที่ดึง GPS เท่านั้น
 // ขัดแย้ง = ฝั่งเซิร์ฟเวอร์ชนะ (เครื่องที่แพ้จะได้ค่าใหม่ตอนดึงรอบถัดไป)
 (function (root) {
-  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes' };
-  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id };
+  // driver = ฐานข้อมูลคนขับของหน้า "จองรถ" (ชื่อ/เบอร์โทร/เลขบัตร) ใช้ร่วมกันทั้งทีม — ผู้ถือ anon key อ่านได้ทั้งหมด
+  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes', driver: 'bkDrivers' };
+  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id, driver: (d) => d.id };
+  const KINDS = Object.keys(COLLECTION).join(',');   // ใช้ในตัวกรอง kind=in.(...)
   const LOCAL_ONLY = ['lastPos', 'pending', 'lastGpsAt']; // เฉพาะเครื่อง/แยกซิงก์ต่างหาก
   const EPOCH = '1970-01-01T00:00:00Z';
 
@@ -49,7 +51,7 @@
     const db = await Store.load();
     const s = db.settings;
     if (!enabled(s)) throw new Error('ยังไม่ได้ตั้งค่าซิงก์');
-    const r = await api(s, 'docs?select=kind,id,rev,data&kind=in.(trip,station,route)&limit=100000');
+    const r = await api(s, `docs?select=kind,id,rev,data&kind=in.(${KINDS})&limit=100000`);
     if (!r.ok || !Array.isArray(r.json)) throw fail(r, 'อ่านข้อมูลกลาง');
     const remote = new Map(r.json.map((x) => [x.kind + '|' + x.id, x]));
     const remoteLive = r.json.filter((x) => x.kind === 'trip' && !(x.data && x.data._deleted)).length;
@@ -77,6 +79,7 @@
     }
     for (const [k, rem] of remote) {
       if (seen.has(k) || (rem.data && rem.data._deleted)) continue;
+      if (rem.kind === 'driver') continue;   // คนขับใช้ร่วมกัน: "ตั้งเป็นเครื่องแม่" ไม่ลบรายชื่อคนขับของคนอื่นในกลาง
       const res = await api(s, `docs?kind=eq.${rem.kind}&id=eq.${encodeURIComponent(rem.id)}`, { method: 'PATCH', body: JSON.stringify({ data: { _deleted: true }, rev: rem.rev + 1 }) });
       if (!res.ok) throw fail(res, 'ลบข้อมูลส่วนเกินในกลาง');
       meta.rev[k] = rem.rev + 1;
@@ -91,7 +94,7 @@
     const db = await Store.load();
     if (!enabled(db.settings)) throw new Error('ยังไม่ได้ตั้งค่าซิงก์');
     // ของกลางต้องมีข้อมูลก่อน ไม่งั้นการ "ใช้ของกลาง" จะล้างเครื่องนี้เป็นว่างเปล่า
-    const probe = await api(db.settings, 'docs?select=kind&kind=in.(trip,station,route)&limit=1');
+    const probe = await api(db.settings, 'docs?select=kind&kind=in.(trip,station,route)&limit=1');   // เฉพาะข้อมูลหลัก (คนขับอย่างเดียวไม่นับว่ามีข้อมูลกลาง)
     if (!probe.ok || !Array.isArray(probe.json)) throw fail(probe, 'ตรวจข้อมูลกลาง');
     if (!probe.json.length) throw new Error('ฐานข้อมูลกลางยังว่าง จึงยกเลิกเพื่อไม่ให้ข้อมูลในเครื่องนี้หาย — ให้เครื่องแม่กด "ตั้งเครื่องนี้เป็นเครื่องแม่" ก่อน');
     await Store.save({ trips: [], stations: [], routes: [], syncMeta: { cursor: EPOCH, rev: {}, hash: {}, pos: {} } });
@@ -195,7 +198,7 @@
     }
 
     meta.last = { at: new Date().toISOString(), ok: true, ...sum };
-    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, syncMeta: meta });
+    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, bkDrivers: db.bkDrivers, syncMeta: meta });
     return { ok: true, message: `ซิงก์แล้ว · รับ ${sum.pulled} ส่ง ${sum.pushed}` + (sum.conflicts ? ` · ชนกัน ${sum.conflicts}` : ''), ...sum };
   }
 
