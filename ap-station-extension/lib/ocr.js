@@ -62,10 +62,24 @@
     }));
     const parsed = Booking.parseLines(lines);
 
-    // อ่านซ้ำเฉพาะช่องที่ไม่มั่นใจ (ครอบตัดทีละช่อง เฉพาะตัวเลข)
+    // อ่านซ้ำเฉพาะช่องที่ไม่มั่นใจ (ครอบตัดทีละช่อง เฉพาะตัวเลข · ช่อง INV ที่เป็นตัวอักษรผสมเลข อนุญาต A-Z - _ / ด้วย)
     const targets = Booking.refineTargets(parsed.rows);
     if (targets.length) {
-      await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789' });
+      const WL_NUM = '0123456789', WL_ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_/';
+      // ช่องตัวอักษรผสมเลข (INV): ผลอ่านซ้ำไวต่อขนาดภาพมาก (ที่ขนาด 1 เท่าเคยอ่าน MN60001TAF เป็น MNG60001TAF) → อ่านหลายขนาด/โหมดแล้วลงคะแนน
+      const ALNUM_VARIANTS = [{ psm: '7', sc: 0.75 }, { psm: '7', sc: 1 }, { psm: '7', sc: 1.5 }, { psm: '7', sc: 2 }, { psm: '8', sc: 2 }];
+      let curWl = null, curPsm = null;
+      const setOcr = async (psm, wl) => {
+        if (psm === curPsm && wl === curWl) return;
+        await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: wl }); curPsm = psm; curWl = wl;
+      };
+      const readCell = async (sx, sy, sw, sh, sc) => {
+        const tmp = newCanvas(Math.round(sw * sc) + MARGIN * 2, Math.round(sh * sc) + MARGIN * 2), tctx = tmp.getContext('2d');
+        tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tmp.width, tmp.height);
+        tctx.imageSmoothingEnabled = true; tctx.imageSmoothingQuality = 'high';
+        tctx.drawImage(cv, sx, sy, sw, sh, MARGIN, MARGIN, Math.round(sw * sc), Math.round(sh * sc));
+        return (await worker.recognize(tmp)).data.text;
+      };
       let n = 0;
       for (const t of targets) {
         n++; onStatus(`ตรวจช่องที่ไม่มั่นใจ ${n}/${targets.length}…`);
@@ -73,11 +87,16 @@
         const sx = Math.max(0, b.x0 - pad), sy = Math.max(0, b.y0 - pad);
         const sw = Math.min(cv.width, b.x1 + pad) - sx, sh = Math.min(cv.height, b.y1 + pad) - sy;
         if (sw <= 0 || sh <= 0) continue;
-        const tmp = newCanvas(sw + MARGIN * 2, sh + MARGIN * 2), tctx = tmp.getContext('2d');
-        tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tmp.width, tmp.height);
-        tctx.drawImage(cv, sx, sy, sw, sh, MARGIN, MARGIN, sw, sh);
-        const r = await worker.recognize(tmp);
-        Booking.applyRefine(parsed.rows[t.row], t.field, r.data.text, parsed.rows);
+        if (t.alnum) {
+          const texts = [];
+          for (const v of ALNUM_VARIANTS) { await setOcr(v.psm, WL_ALNUM); texts.push(await readCell(sx, sy, sw, sh, v.sc)); }
+          const vt = Booking.voteText(texts);
+          if (root.OcrDebug) root.OcrDebug.push({ row: t.row, field: t.field, texts: texts.map((x) => x.trim()), vote: vt });   // ใช้ดีบักเท่านั้น (ไม่ตั้ง OcrDebug = ไม่ทำอะไร)
+          if (vt) Booking.applyRefine(parsed.rows[t.row], t.field, vt.value, parsed.rows, vt.agree < vt.total);   // ไม่เป็นเอกฉันท์ → ติดธง "ตรวจ"
+          continue;
+        }
+        await setOcr('7', WL_NUM);
+        Booking.applyRefine(parsed.rows[t.row], t.field, await readCell(sx, sy, sw, sh, 1), parsed.rows);
       }
       await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
     }
@@ -91,5 +110,5 @@
     workerPromise = null;
   }
 
-  root.Ocr = { recognizeFile, terminate };
+  root.Ocr = { recognizeFile, terminate, prepareCanvas };   // prepareCanvas เปิดไว้สำหรับทดสอบ/ดีบัก
 })(this);
