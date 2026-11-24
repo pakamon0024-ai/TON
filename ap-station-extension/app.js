@@ -1278,7 +1278,13 @@
     const hawbCount = shownRows.filter((r) => !r.plan).length;
     const routes = completeRoutes();
     const routeText = (r) => `${r.pattern}`;
-    const routeSelect = (t) => `<select class="bk-route" data-bk-route="${t.gi}" title="เส้นทางของคันนี้ — ใช้ตอนส่งไป Tracking เพื่อให้ GPS รู้สถานีรับ-ส่ง"><option value="">— เลือกเส้นทาง —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === t.route ? ' selected' : ''}>${esc(routeText(r))}</option>`).join('')}${t.route && !routes.some((r) => r.id === t.route) ? `<option value="${esc(t.route)}" selected>(เส้นทางถูกลบ)</option>` : ''}</select>`;
+    // ช่องเส้นทาง: <select> ตัดข้อความที่ยาวไม่ได้ จึงแสดงข้อความเต็ม (ขึ้นบรรทัดใหม่ได้) เป็นป้าย แล้วเอา <select> โปร่งใสวางทับให้คลิกเลือกได้ตามปกติ
+    const routeSelect = (t) => {
+      const cur = routes.find((r) => r.id === t.route);
+      const label = cur ? routeText(cur) : (t.route ? '(เส้นทางถูกลบ)' : '— เลือกเส้นทาง —');
+      return `<div class="bk-route-w${cur ? '' : ' empty'}" title="เส้นทางของคันนี้ — ใช้ตอนส่งไป Tracking เพื่อให้ GPS รู้สถานีรับ-ส่ง (คลิกเพื่อเปลี่ยน)"><span class="bk-route-t">${esc(label)}</span>` +
+        `<select class="bk-route" data-bk-route="${t.gi}"><option value="">— เลือกเส้นทาง —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === t.route ? ' selected' : ''}>${esc(routeText(r))}</option>`).join('')}${t.route && !cur ? `<option value="${esc(t.route)}" selected>(เส้นทางถูกลบ)</option>` : ''}</select></div>`;
+    };
     const total = shownRows.reduce((n, r) => n + (Number(r.ctn) || 0), 0);
     const ownerLabel = (o) => o || '(ไม่ระบุงานคุณ)';
     const ownerOpts = (cur) => [...new Set([...(db.bkConfig.owners || []), ...owners.filter(Boolean)])].map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('');
@@ -1294,8 +1300,6 @@
     let body = '';
     trucks.forEach((t, n) => {
       const dv = drv(t.driverId) || null;
-      const tHawbs = t.idx.map((i) => d.rows[i].hawb).filter(Boolean);
-      const tracked = tHawbs.length > 0 && tHawbs.every((h) => inTracking.has(h));
       t.idx.forEach((ri, k) => {
         const r = d.rows[ri], span = t.idx.length;
         body += `<tr class="bk-r${k === 0 ? ' bk-first' : ''}">`;
@@ -1303,11 +1307,10 @@
         body += `<td class="bk-c">${esc(thDate(bkDate))}</td><td class="bk-c">${bkCell(r, ri, 'packing')}</td><td class="bk-c">${bkCell(r, ri, 'hawb')}</td><td class="bk-c">${bkCell(r, ri, 'ctn')}</td>`;
         if (k === 0) {
           const cls = t.status === 'full' ? 'ok' : t.status === 'over' ? 'bad' : t.status === 'plan' ? 'plan' : 'part';
-          const sumTxt = t.status === 'plan' ? 'รอ HAWB' : `รวม ${t.total} CTN`;
-          const planSent = t.tid && db.trips.some((x) => x.planTid === t.tid);
-          body += `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-plate-list" data-bk-plate="${t.gi}" value="${esc(t.plate)}" placeholder="พิมพ์ค้นหาทะเบียน" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">` +
-            `<div class="bk-prov">${esc(db.bkConfig.province)}</div><div class="bk-sum ${cls}" title="${t.status === 'full' ? 'ครบ 12 CTN' : t.status === 'over' ? 'เกิน 12 CTN (แถวเดียวเกินความจุ)' : t.status === 'plan' ? 'รถที่วางแผนไว้ — ยังไม่มี HAWB (นำเข้าภาพตารางจองภายหลัง HAWB จะเข้ามาเติมตามลำดับ)' : 'ยังไม่ครบ 12 CTN'}">${sumTxt}</div>${tracked || planSent ? '<div class="bk-trk" title="คันนี้อยู่ในเที่ยวงาน (Tracking) แล้ว">✓ ใน Tracking</div>' : ''}</td>` +
-            `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-driver-list" data-bk-driver="${t.gi}" value="${esc(driverLabelOf(t.driverId))}" placeholder="พิมพ์ค้นหาคนขับ" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ"><input class="bk-seal" data-bk-seal="${t.gi}" value="${esc(t.seal || '')}" placeholder="เลขซิล" autocomplete="off" title="เลขซิลของคันนี้ (ใช้ในใบแจ้งรถเข้า)"></td>` +
+          const sumTxt = `รวม ${t.total} CTN`;
+          body += `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-plate-list" data-bk-plate="${t.gi}" value="${esc(t.plate)}" placeholder="ทะเบียน…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">` +
+            `<div class="bk-prov">${esc(db.bkConfig.province)}</div>${t.status === 'plan' ? '' : `<div class="bk-sum ${cls}" title="${t.status === 'full' ? 'ครบ 12 CTN' : t.status === 'over' ? 'เกิน 12 CTN (แถวเดียวเกินความจุ)' : 'ยังไม่ครบ 12 CTN'}">${sumTxt}</div>`}</td>` +
+            `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-driver-list" data-bk-driver="${t.gi}" value="${esc(driverLabelOf(t.driverId))}" placeholder="คนขับ…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ"></td>` +
             `<td class="bk-c mono" rowspan="${span}">${dv ? esc(dv.phone || '') : ''}</td><td class="bk-c mono" rowspan="${span}">${dv ? esc(bkIdFmt(dv.idCard)) : ''}</td>` +
             `<td class="bk-c" rowspan="${span}">${routeSelect(t)}</td>`;
         }
@@ -1325,7 +1328,6 @@
         ${bkOwnerFilter ? `<label title="ย้ายรายการทั้งหมดของงานคุณนี้ไปเป็นงานคุณอื่น (กรณีเลือกผิดตอนนำเข้า)">ย้ายเป็น <select id="bk-move"><option value="">— เลือก —</option>${ownerOpts(bkOwnerFilter)}</select></label>` : ''}
         <div class="chips">
           <span class="chip"><b>${hawbCount}</b> HAWB</span><span class="chip"><b>${trucks.length}</b> คัน</span><span class="chip"><b>${total}</b> CTN</span>
-          ${planCount ? `<span class="chip" title="รถที่วางแผนไว้ ยังไม่มี HAWB"><b>${planCount}</b> คันรอ HAWB</span>` : ''}
           ${partial ? `<span class="chip bk-chip-warn" title="คันที่ CTN รวมไม่ครบ 12"><b>${partial}</b> คันไม่ครบ 12</span>` : ''}
           ${flagged ? `<span class="chip bk-chip-bad" title="ช่องที่ OCR ไม่มั่นใจ/แก้อัตโนมัติ — ตรวจกับภาพ"><b>${flagged}</b> ช่องต้องตรวจ</span>` : ''}
           ${noAssign ? `<span class="chip" title="ยังไม่เลือกทะเบียนหรือคนขับ"><b>${noAssign}</b> คันยังไม่ระบุรถ/คนขับ</span>` : ''}
@@ -1334,6 +1336,7 @@
         <button class="btn" id="bk-plan-open" title="เพิ่มรถเปล่า (ยังไม่มี HAWB) เพื่อใส่ทะเบียน + คนขับ + เส้นทางล่วงหน้า">+ เพิ่มรถ (แผน)</button>
         <button class="btn" id="bk-add">+ เพิ่มแถว</button>
         <button class="btn primary" id="bk-send" title="สร้างเที่ยวงานจากตารางนี้ให้ GPS ติดตาม (เหมือนนำเข้าไฟล์ Truck Detail) — ดูตัวอย่างก่อนยืนยัน">ส่งไป Tracking</button>
+        <button class="btn" id="bk-png" title="บันทึกตารางเป็นภาพ PNG สำหรับส่งลูกค้า (รูปแบบเดียวกับ Excel แบบย่อ: No. · PACKING NO. · HAWB · Total · Truck · Driver · Tel. · ID card number)">บันทึกภาพ (ส่งลูกค้า)</button>
         <button class="btn" id="bk-export">ส่งออก Excel</button>
         <button class="btn" id="bk-export2" title="ไม่มีหัวเรื่อง ไม่มีคอลัมน์วันที่และงานคุณ: No. · PACKING NO. · HAWB · Total · Truck · Driver · Tel. · ID card number">ส่งออก Excel (แบบย่อ)</button>
         <button class="btn" id="bk-export3" title="ตารางแยกต่อคัน: Driver Name · Role · Contact no. · Company · Last 4 digit ID · Truck Type · Plate + เลขซิล (Date To = Date From, ประเภทรถ 6W)">ส่งออกใบแจ้งรถเข้า</button>
@@ -1478,6 +1481,7 @@
     if (b.id === 'bk-export') bkExport();
     if (b.id === 'bk-export2') bkExport('compact');
     if (b.id === 'bk-export3') bkExport('access');
+    if (b.id === 'bk-png') bkSaveImage();
     if (b.id === 'bk-plan-open') { bkPlanOpen = true; renderBkPlan(); $('bk-plan-box').scrollIntoView({ block: 'nearest' }); }
     if (b.id === 'bk-send') { bkSendOpen = true; renderBkSend(); $('bk-send-box').scrollIntoView({ block: 'nearest' }); }
   });
@@ -1500,6 +1504,27 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     toast('ส่งออกแล้ว');
+  }
+
+  // บันทึกตารางเป็นภาพ PNG สำหรับส่งลูกค้า — ตามตัวกรองงานคุณที่เลือก (รูปแบบเดียวกับ Excel แบบย่อ)
+  async function bkSaveImage() {
+    const d = bkDraft();
+    if (!d.rows.length) return toast('ยังไม่มีข้อมูล', true);
+    const trucks = bkTrucks(d).filter((t) => !bkOwnerFilter || t.owner === bkOwnerFilter)
+      .map((t) => ({ ...t, driver: db.bkDrivers.find((x) => x.id === t.driverId) || null }));
+    if (!trucks.length) return toast('ไม่มีรายการตามตัวกรองนี้', true);
+    try {
+      // หัวภาพ: วันที่ · งานคุณ · เส้นทาง ของคันที่อยู่ในภาพ
+      const owners = [...new Set(trucks.map((t) => t.owner).filter(Boolean))];
+      const routeNames = [...new Set(trucks.map((t) => (routeById(t.route) || {}).pattern).filter(Boolean))];
+      const blob = await BookingImage.toBlob({ date: bkDate, owners, routes: routeNames, province: db.bkConfig.province, rows: d.rows, trucks });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `booking-${bkDate.replace(/-/g, '')}${bkOwnerFilter ? '-' + bkOwnerFilter : ''}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('บันทึกภาพแล้ว');
+    } catch (err) { toast('บันทึกภาพไม่สำเร็จ: ' + (err && err.message ? err.message : err), true); }
   }
 
   bkMgr.addEventListener('change', (e) => {
@@ -1602,7 +1627,7 @@
     });
   }
   const SEND_LABEL = {
-    ok: 'พร้อมส่ง', okplan: 'พร้อมส่ง (รอ HAWB — GPS เริ่มจับเวลาเข้า-ออกสถานีได้เลย)', noplate: 'ยังไม่เลือกทะเบียน — ข้าม',
+    ok: 'พร้อมส่ง', okplan: 'พร้อมส่ง — GPS เริ่มจับเวลาเข้า-ออกสถานีได้เลย', noplate: 'ยังไม่เลือกทะเบียน — ข้าม',
     noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', nohawb: 'ไม่มี HAWB — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม'
   };
   const SEND_READY = (p) => p.status === 'ok' || p.status === 'okplan';
@@ -1673,7 +1698,7 @@
     renderBkSend(); renderBooking();
     $('trips-date').value = bkDate;
     showTab('trips');   // เหมือนนำเข้าไฟล์: ไปดูเที่ยวงานของวันนั้นเลย
-    toast(`ส่งไป Tracking ${added} เที่ยว ${addedHawb} HAWB` + (waiting ? ` (รอ HAWB ${waiting} เที่ยว)` : ''));
+    toast(`ส่งไป Tracking ${added} เที่ยว ${addedHawb} HAWB`);
   }
 
   // ----- นำเข้าภาพ -----
