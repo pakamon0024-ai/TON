@@ -5,8 +5,9 @@
 // ขัดแย้ง = ฝั่งเซิร์ฟเวอร์ชนะ (เครื่องที่แพ้จะได้ค่าใหม่ตอนดึงรอบถัดไป)
 (function (root) {
   // driver = ฐานข้อมูลคนขับของหน้า "จองรถ" (ชื่อ/เบอร์โทร/เลขบัตร) ใช้ร่วมกันทั้งทีม — ผู้ถือ anon key อ่านได้ทั้งหมด
-  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes', driver: 'bkDrivers' };
-  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id, driver: (d) => d.id };
+  // booking = ตารางจองรถ 1 เอกสารต่อ (วันที่ × งานคุณ) — คนละงานคุณแก้พร้อมกันได้ไม่ชนกัน · ในเครื่องเก็บเป็น db.bookings[วันที่] จึงแปลงเป็น/จากรายการ db.bookingDocs ตอนซิงก์
+  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes', driver: 'bkDrivers', booking: 'bookingDocs' };
+  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id, driver: (d) => d.id, booking: (d) => d.id };
   const KINDS = Object.keys(COLLECTION).join(',');   // ใช้ในตัวกรอง kind=in.(...)
   const LOCAL_ONLY = ['lastPos', 'pending', 'lastGpsAt']; // เฉพาะเครื่อง/แยกซิงก์ต่างหาก
   const EPOCH = '1970-01-01T00:00:00Z';
@@ -18,6 +19,36 @@
     if (kind === 'trip') LOCAL_ONLY.forEach((k) => delete o[k]);
     return o;
   }
+  // db.bookings = { 'yyyy-mm-dd': { title, owner, rows: [{ ..., owner }] } } ⇄ รายการเอกสาร [{ id: 'yyyy-mm-dd|งานคุณ', date, owner, title, rows }]
+  function bookingDocs(bookings) {
+    const out = [];
+    for (const [date, d] of Object.entries(bookings || {})) {
+      const by = new Map();
+      for (const r of (d && d.rows) || []) {
+        const o = r.owner != null ? r.owner : (d.owner || '');   // ตารางเก่าที่ยังไม่มี owner รายแถว
+        if (!by.has(o)) by.set(o, []);
+        by.get(o).push({ ...r, owner: o });
+      }
+      for (const [o, rows] of by) out.push({ id: date + '|' + o, date, owner: o, title: d.title || '', rows });
+    }
+    return out;
+  }
+  function bookingsFrom(docs) {
+    const out = {};
+    for (const doc of [...docs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+      if (!doc || !doc.date) continue;
+      const d = out[doc.date] || (out[doc.date] = { title: '', owner: '', rows: [] });
+      if (!d.title && doc.title) d.title = doc.title;
+      d.rows.push(...(doc.rows || []));
+    }
+    return out;
+  }
+  async function loadDb(Store) {
+    const db = await Store.load();
+    db.bookingDocs = bookingDocs(db.bookings);
+    return db;
+  }
+
   const stable = (v) => JSON.stringify(v, (k, x) =>
     x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((a, kk) => { a[kk] = x[kk]; return a; }, {}) : x);
 
@@ -48,7 +79,7 @@
 
   // เครื่องแม่: ทำให้ข้อมูลกลางเหมือนเครื่องนี้ทุกประการ (เขียนทับ ไม่เช็ก rev) เอกสารที่เครื่องนี้ไม่มีจะถูกลบออกจากกลาง
   async function pushAll(Store) {
-    const db = await Store.load();
+    const db = await loadDb(Store);
     const s = db.settings;
     if (!enabled(s)) throw new Error('ยังไม่ได้ตั้งค่าซิงก์');
     const r = await api(s, `docs?select=kind,id,rev,data&kind=in.(${KINDS})&limit=100000`);
@@ -79,7 +110,7 @@
     }
     for (const [k, rem] of remote) {
       if (seen.has(k) || (rem.data && rem.data._deleted)) continue;
-      if (rem.kind === 'driver') continue;   // คนขับใช้ร่วมกัน: "ตั้งเป็นเครื่องแม่" ไม่ลบรายชื่อคนขับของคนอื่นในกลาง
+      if (rem.kind === 'driver' || rem.kind === 'booking') continue;   // คนขับ/ตารางจองใช้ร่วมกัน: "ตั้งเป็นเครื่องแม่" ไม่ลบของคนอื่นในกลาง
       const res = await api(s, `docs?kind=eq.${rem.kind}&id=eq.${encodeURIComponent(rem.id)}`, { method: 'PATCH', body: JSON.stringify({ data: { _deleted: true }, rev: rem.rev + 1 }) });
       if (!res.ok) throw fail(res, 'ลบข้อมูลส่วนเกินในกลาง');
       meta.rev[k] = rem.rev + 1;
@@ -104,7 +135,7 @@
 
   // opts.pos = { ทะเบียน: {lat,lng,speed,time} } ที่เครื่องนี้เพิ่งดึงได้ (เฉพาะเครื่อง poller)
   async function syncNow(Store, opts) {
-    const db = await Store.load();
+    const db = await loadDb(Store);
     const s = db.settings;
     if (!enabled(s)) return { ok: true, skipped: true, message: 'ยังไม่ได้เปิดซิงก์' };
 
@@ -198,7 +229,7 @@
     }
 
     meta.last = { at: new Date().toISOString(), ok: true, ...sum };
-    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, bkDrivers: db.bkDrivers, syncMeta: meta });
+    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, bkDrivers: db.bkDrivers, bookings: bookingsFrom(db.bookingDocs), syncMeta: meta });
     return { ok: true, message: `ซิงก์แล้ว · รับ ${sum.pulled} ส่ง ${sum.pushed}` + (sum.conflicts ? ` · ชนกัน ${sum.conflicts}` : ''), ...sum };
   }
 

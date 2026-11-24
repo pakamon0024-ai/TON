@@ -74,7 +74,7 @@
       await setRaw({ routes: d.routes });
     }
     d.trips = d.trips || [];
-    // จองรถ (นำเข้าภาพตารางลูกค้า): bookings/bkConfig เก็บเฉพาะในเครื่องนี้ · bkDrivers (คนขับ: ชื่อ/เบอร์โทร/เลขบัตร) ซิงก์ขึ้นฐานข้อมูลกลางให้ทั้งทีมใช้ร่วมกัน (lib/sync.js)
+    // จองรถ: bookings (ตารางจอง) และ bkDrivers (คนขับ: ชื่อ/เบอร์โทร/เลขบัตร) ซิงก์ขึ้นฐานข้อมูลกลางให้ทั้งทีมใช้ร่วมกัน (lib/sync.js) · bkConfig เก็บเฉพาะในเครื่องนี้
     d.bookings = d.bookings || {};          // { 'yyyy-mm-dd': { title, owner, rows: [{ hawb, packing, ctn, plate, driverId, flags, orig }] } }
     d.bkDrivers = d.bkDrivers || [];        // [{ id, name, phone, idCard }]
     d.bkConfig = { ...DEFAULT_BK_CONFIG, ...(d.bkConfig || {}) };

@@ -53,7 +53,7 @@
   }
 
   // แก้ข้อมูลที่แชร์ → ให้ background ซิงก์ (รวมการแก้ถี่ ๆ เป็นรอบเดียว)
-  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers'];
+  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers', 'bookings'];
   let syncTimer = null;
   function kickSync() {
     if (!(db.settings.syncUrl && db.settings.syncKey) || typeof chrome === 'undefined' || !chrome.runtime) return;
@@ -211,6 +211,13 @@
       if (ch.bkDrivers) {   // รายชื่อคนขับที่ซิงก์จากเครื่องอื่น → อัปเดตตารางจองรถ (ไม่วาดกล่องจัดการใหม่ถ้ากำลังพิมพ์อยู่)
         db.bkDrivers = ch.bkDrivers.newValue || [];
         if ($('view-booking').classList.contains('active')) renderBooking({ keepMgr: !!($('bk-mgr-body') && $('bk-mgr-body').contains(document.activeElement)) });
+      }
+      if (ch.bookings) {   // ตารางจองที่ซิงก์จากเครื่องอื่น: ถ้าต่างจากที่หน้านี้ถืออยู่ ให้ใช้ของใหม่แล้ววาดใหม่ (ค่าที่หน้านี้เขียนเองเท่ากับที่ถืออยู่ จึงไม่วาดซ้ำ ไม่แย่งโฟกัส)
+        const incoming = ch.bookings.newValue || {};
+        if (JSON.stringify(incoming) !== JSON.stringify(db.bookings)) {
+          db.bookings = incoming;
+          if ($('view-booking').classList.contains('active')) renderBooking({ keepMgr: !!($('bk-mgr-body') && $('bk-mgr-body').contains(document.activeElement)) });
+        }
       }
       if (ch.syncMeta) db.syncMeta = ch.syncMeta.newValue;   // ตำแหน่งล่าสุดต่อทะเบียน (ใช้เป็นรายการทะเบียนในหน้า "จองรถ")
       if (ch.stations) {
@@ -1162,7 +1169,7 @@
   });
 
   // ---------- จองรถ (นำเข้าภาพตารางจองของลูกค้า → จัดคันละ 12 CTN → ทะเบียน/คนขับ → Excel) ----------
-  // db.bookings / db.bkConfig เก็บเฉพาะในเครื่องนี้ · db.bkDrivers (ฐานข้อมูลคนขับ มีเบอร์โทรและเลขบัตรประชาชน) ซิงก์ขึ้นฐานข้อมูลกลางให้ทั้งทีมใช้ร่วมกัน (lib/sync.js kind 'driver')
+  // db.bookings (ตารางจองราย วันที่ × งานคุณ) และ db.bkDrivers (ฐานข้อมูลคนขับ มีเบอร์โทรและเลขบัตรประชาชน) ซิงก์ขึ้นฐานข้อมูลกลางให้ทั้งทีมใช้ร่วมกัน (lib/sync.js kind 'booking' / 'driver') · db.bkConfig เก็บเฉพาะในเครื่องนี้
   let bkDate = todayStr();
   let bkOwnerFilter = '';   // ตัวกรองงานคุณในตาราง ('' = ทั้งหมด)
   const BK_MOVE_PIN = '1234';   // รหัสก่อนย้ายวันที่
