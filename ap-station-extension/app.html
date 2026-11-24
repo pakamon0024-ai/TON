@@ -20,6 +20,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="trips" class="active">เที่ยวงาน</button>
       <button data-tab="cc">ส่งเว็บลูกค้า</button>
+      <button data-tab="booking">จองรถ</button>
       <button data-tab="import">นำเข้าไฟล์</button>
       <button data-tab="stations">สถานี</button>
       <button data-tab="routes">เส้นทาง</button>
@@ -98,6 +99,29 @@
       <div id="cc-table"></div>
     </section>
 
+    <!-- จองรถ: นำเข้าภาพตารางจองของลูกค้า → จัดคันละ 12 CTN → ใส่ทะเบียน/คนขับ → ส่งออก Excel -->
+    <section id="view-booking" class="view">
+      <div class="notice info" style="margin-bottom:12px">
+        นำเข้าภาพตารางจองของลูกค้า (อ่านเฉพาะ HAWB# · CTN · PACKING NO.) · เรียงตามเลข HAWB# แล้วรวม CTN ให้ได้ <b>12 = 1 คัน</b> · อ่านภาพในเครื่องนี้ ไม่ส่งภาพออกอินเทอร์เน็ต ·
+        <b>ตรวจเลขกับภาพต้นฉบับก่อนใช้ทุกครั้ง</b> (ช่องที่ระบบไม่มั่นใจจะมีสีเตือน)
+      </div>
+      <div class="bk-imp"><label>งานคุณ (ของภาพที่จะนำเข้า) <select id="bk-imp-owner"></select></label>
+        <span class="muted">เลือกก่อนทุกครั้ง · นำเข้าได้หลายภาพ/หลายงานคุณในวันเดียวกัน (นำเข้างานคุณเดิมซ้ำ = แทนที่เฉพาะของงานคุณนั้น)</span></div>
+      <div class="dropzone" id="bk-drop">
+        <input type="file" id="bk-file" accept="image/*" hidden>
+        <div class="dz-icon">🖼</div>
+        <div class="dz-title">ลากภาพตารางจองมาวาง · กด Ctrl+V วางภาพ · หรือ <button class="linklike" id="bk-pick">เลือกไฟล์ภาพ</button></div>
+        <div class="dz-sub" id="bk-progress">รองรับ PNG / JPG · ภาพควรเห็นหัวตาราง HAWB#, CTN, PACKING NO. ชัดเจน</div>
+      </div>
+      <div id="bk-plan-box"></div>
+      <div id="bk-send-box"></div>
+      <div id="bk-body"></div>
+      <details id="bk-mgr" class="bk-mgr">
+        <summary><b>ฐานข้อมูลคนขับ / ทะเบียนรถ</b> <span class="muted" id="bk-mgr-sum"></span></summary>
+        <div id="bk-mgr-body"></div>
+      </details>
+    </section>
+
     <!-- นำเข้าไฟล์ -->
     <section id="view-import" class="view">
       <div class="dropzone" id="dropzone">
@@ -172,8 +196,13 @@
           <label>Token <input id="set-gps-token" type="password" autocomplete="off"></label>
           <label>ดึงพิกัดทุก (วินาที) <input id="set-poll" type="number" min="30" step="10"></label>
           <label>ความเร็วสำหรับคำนวณ ETA เมื่อรถจอดหรือช้า (กม./ชม.) <input id="set-eta-speed" type="number" min="10" max="120" step="5"></label>
-          <label>Waiting Time: รอฟรี (ชั่วโมง) <input id="set-wait-free" type="number" min="0" max="24" step="0.5"></label>
-          <label>Waiting Time: อัตราจ่าย (บาท/ชั่วโมง) <input id="set-wait-rate" type="number" min="0" step="1"></label>
+          <label>Waiting จุดรับ: รอฟรี (ชั่วโมง) <input id="set-wait-free" type="number" min="0" max="24" step="0.5"></label>
+          <label>Waiting จุดรับ: อัตราจ่าย (บาท/ชั่วโมง) <input id="set-wait-rate" type="number" min="0" step="1"></label>
+          <label>Waiting จุดส่ง: รอฟรี (ชั่วโมง) <input id="set-wait-free-del" type="number" min="0" max="24" step="0.5"></label>
+          <label>Waiting จุดส่ง: อัตราจ่าย (บาท/ชั่วโมง) <input id="set-wait-rate-del" type="number" min="0" step="1"></label>
+          <label title="ส่วนเกินรวม (หลังหัก Free time) ไม่เกินกี่นาทีถึงไม่คิด">เกณฑ์ Charge: ส่วนเกินรวมไม่เกิน (นาที) → ไม่คิด <input id="set-wait-nocharge" type="number" min="0" max="120" step="1"></label>
+          <label title="เศษนาทีหลังตัดชั่วโมงเต็ม ไม่เกินกี่นาทีถึงปัดลงเป็นชั่วโมงเต็ม">เกณฑ์ Charge: เศษนาทีไม่เกิน (นาที) → ปัดลงชั่วโมงเต็ม <input id="set-wait-rounddown" type="number" min="0" max="59" step="1"></label>
+          <label title="เศษนาทีไม่เกินกี่นาทีถึงคิดครึ่งชั่วโมง เกินกว่านี้ปัดขึ้นเต็มชั่วโมง">เกณฑ์ Charge: เศษนาทีไม่เกิน (นาที) → คิดครึ่งชั่วโมง <input id="set-wait-half" type="number" min="0" max="59" step="1"></label>
           <label>แจ้งเตือนซ้ำเมื่อค้างกรอกเกิน (นาที) <input id="set-remind" type="number" min="5" step="5"></label>
           <label>ทะเบียนสำหรับทดสอบ <input id="gps-test-plate" placeholder="เช่น 70-1234"></label>
           <div class="btn-row">
@@ -250,9 +279,15 @@
   <script src="lib/store.js"></script>
   <script src="lib/detect.js"></script>
   <script src="lib/waiting.js"></script>
+  <script src="lib/xlsxwriter.js"></script>
   <script src="lib/export.js"></script>
   <script src="lib/gps.js"></script>
   <script src="lib/ccsync.js"></script>
+  <script src="vendor/tesseract/tesseract.min.js"></script>
+  <script src="lib/imgprep.js"></script>
+  <script src="lib/booking.js"></script>
+  <script src="lib/bookingexport.js"></script>
+  <script src="lib/ocr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

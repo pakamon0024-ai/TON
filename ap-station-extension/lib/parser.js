@@ -63,6 +63,8 @@
         truck: first((c) => c === 'truck' || c === 'ทะเบียน'),
         driver: first((c) => c === 'driver' || c === 'พนักงานขับรถ'),
         remark: first((c) => c === 'remark' || c === 'หมายเหตุ'),
+        job: first((c) => /^job\s*order/.test(c)),
+        booker: first((c) => /ผู้\s*จอง|booker/.test(c)),
         pickIn: ins[0] ?? -1,
         pickOut: outs[0] ?? -1,
         delIn: ins[1] ?? -1,
@@ -134,6 +136,8 @@
           routeText: cell(row, h.route),
           plate: normalizePlate(cell(row, h.truck)),
           driver: cell(row, h.driver),
+          jobNo: cell(row, h.job),
+          booker: cell(row, h.booker),
           cancelled: false,
           remarks: [],
           manual: {
@@ -148,6 +152,8 @@
       // บางไฟล์ทะเบียน/คนขับอยู่แถวที่สองของเที่ยว (แถวแรกมีแค่เลข No.) เติมจากแถวต่อ ๆ ไปถ้ายังว่าง
       if (!current.plate) current.plate = normalizePlate(cell(row, h.truck));
       if (!current.driver) current.driver = cell(row, h.driver);
+      if (!current.jobNo) current.jobNo = cell(row, h.job);
+      if (!current.booker) current.booker = cell(row, h.booker);
       if (remark) {
         current.remarks.push(remark);
         if (/ยกเลิก|cancel/i.test(remark)) current.cancelled = true;

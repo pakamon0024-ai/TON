@@ -16,13 +16,27 @@
     gpsToken: '',
     pollSeconds: 60,
     etaSpeedKmh: 40,
-    syncUrl: '',
+    syncUrl: 'https://nclanomalemubvjasuar.supabase.co',   // Exp Project — ฝังไว้ให้ ใส่เฉพาะ anon key (ไม่ฝัง key ในโค้ด)
     syncKey: '',
     isPoller: true,
     cloudGps: false,
     waitFreeHours: 3,
     waitRate: 30,
+    waitFreeHoursDel: 3,
+    waitRateDel: 30,
+    waitNoChargeMin: 40,
+    waitRoundDownMin: 10,
+    waitHalfMin: 39,
     remindMinutes: 30
+  };
+
+  // หน้า "จองรถ": รายการทะเบียนมาจาก GPS เป็นหลัก (ตำแหน่งล่าสุด + เที่ยวงาน) · plates = ทะเบียนที่เพิ่มเองเป็นตัวสำรอง · จังหวัดตายตัว
+  // owners = รายชื่อในดรอปดาวน์ "งานคุณ"
+  const DEFAULT_BK_CONFIG = {
+    province: 'ฉะเชิงเทรา', plates: [], title: 'งานสนามบิน-DHL',
+    owners: ['คุณเมย์', 'คุณพลอย', 'คุณไอซ์', 'คุณนุ่น', 'คุณตูน', 'คุณอิง', 'คุณนา', 'คุณมิ้น'],
+    // ใบแจ้งรถเข้า (ส่งออก Excel): ค่าคงที่ของทุกคัน
+    truckType: '6W', company: 'Expeditors | Thailand', role: 'Driver'
   };
 
   async function getRaw(keys) {
@@ -40,7 +54,7 @@
   }
 
   async function load() {
-    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus']);
+    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus', 'bookings', 'bkDrivers', 'bkConfig']);
     if (!d.seeded) {
       d.stations = FIXED_STATIONS.slice();
       d.routes = DEFAULT_ROUTES.slice();
@@ -60,7 +74,12 @@
       await setRaw({ routes: d.routes });
     }
     d.trips = d.trips || [];
+    // จองรถ (นำเข้าภาพตารางลูกค้า): เก็บเฉพาะในเครื่องนี้ ไม่ซิงก์ขึ้นคลาวด์ — ฐานข้อมูลคนขับมีเบอร์โทร/เลขบัตรประชาชน
+    d.bookings = d.bookings || {};          // { 'yyyy-mm-dd': { title, owner, rows: [{ hawb, packing, ctn, plate, driverId, flags, orig }] } }
+    d.bkDrivers = d.bkDrivers || [];        // [{ id, name, phone, idCard }]
+    d.bkConfig = { ...DEFAULT_BK_CONFIG, ...(d.bkConfig || {}) };
     d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
+    if (!d.settings.syncUrl) d.settings.syncUrl = DEFAULT_SETTINGS.syncUrl;   // ค่าที่เคยบันทึกเป็นว่างไว้ → ใช้ URL ที่ฝังไว้
     await restoreConnection(d.settings);
     return d;
   }
@@ -99,5 +118,5 @@
     return n;
   }
 
-  root.Store = { load, save, bytesInUse, FIXED_STATIONS, DEFAULT_ROUTES, DEFAULT_SETTINGS };
+  root.Store = { load, save, bytesInUse, FIXED_STATIONS, DEFAULT_ROUTES, DEFAULT_SETTINGS, DEFAULT_BK_CONFIG };
 })(this);

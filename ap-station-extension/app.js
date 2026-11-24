@@ -1,4 +1,4 @@
-/* global L, XLSX, Geo, TruckParser, Store, CcSync */
+/* global L, XLSX, Geo, TruckParser, Store, CcSync, Booking, BookingExport, Ocr */
 (async function () {
   'use strict';
 
@@ -78,6 +78,7 @@
     if (name === 'cc') renderCc();
     if (name === 'routes') renderRoutes();
     if (name === 'settings') renderSettings();
+    if (name === 'booking') renderBooking();
     try { localStorage.setItem('ap.lastTab', name); } catch (e) { /* ไม่สำคัญ */ }
   }
 
@@ -174,13 +175,16 @@
   const fmtDur = (min) => `${Math.floor(min / 60)}:${String(Math.floor(min % 60)).padStart(2, '0')} ชม.`;
   const fmtHours = (h) => { const w = Math.floor(h), m = h - w ? 30 : 0; return m ? `${w}.30` : String(w); };
 
-  function waitingCell(t) {
-    const w = Waiting.forTrip(t, { freeHours: db.settings.waitFreeHours, ratePerHour: db.settings.waitRate });
+  // จุดรับ: เข้า→ออกจุดรับ · จุดส่ง: เข้า→ออกจุดส่ง (ตั้งค่ารอฟรี/อัตราแยกกันได้)
+  function waitingCell(t, point) {
+    const del = point === 'del';
+    const s = db.settings;
+    const w = Waiting.forTrip(t, Waiting.optsFor(s, point), undefined, point);
     if (!w) return '<span class="muted">-</span>';
     const pay = w.hours
       ? `<b>${fmtHours(w.hours)} ชม. · ${w.amount.toLocaleString('th-TH')} บาท</b>`
       : '<span class="muted">ไม่คิด (0 บาท)</span>';
-    return `อยู่จุดรับ ${fmtDur(w.stayMin)}${w.ongoing ? ' <span class="muted">(ยังอยู่)</span>' : ''}<br>${pay}`;
+    return `${del ? 'อยู่จุดส่ง' : 'อยู่จุดรับ'} ${fmtDur(w.stayMin)}${w.ongoing ? ' <span class="muted">(ยังอยู่)</span>' : ''}<br>${pay}`;
   }
 
   function renderGpsPill() {
@@ -204,6 +208,7 @@
       if (ch.trips) { db.trips = ch.trips.newValue || []; if ($('view-trips').classList.contains('active')) renderTrips(); }
       if (ch.gpsStatus) { db.gpsStatus = ch.gpsStatus.newValue; renderGpsPill(); }
       if (ch.syncStatus) { db.syncStatus = ch.syncStatus.newValue; renderGpsPill(); }
+      if (ch.syncMeta) db.syncMeta = ch.syncMeta.newValue;   // ตำแหน่งล่าสุดต่อทะเบียน (ใช้เป็นรายการทะเบียนในหน้า "จองรถ")
       if (ch.stations) {
         db.stations = ch.stations.newValue || [];
         if (mapReady && !drawing) drawStations(false);
@@ -255,20 +260,10 @@
     if (from && to && from > to) return toast('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด', true);
     const list = tripsInRange(from, to);
     if (!list.length) return;
-    const sheets = Exporter.buildSheets(list, db.stations, db.settings, Date.now());
-    const wb = XLSX.utils.book_new();
-    const add = (rows, name, widths) => {
-      const ws = XLSX.utils.aoa_to_sheet(rows);
-      ws['!cols'] = widths.map((wch) => ({ wch }));
-      XLSX.utils.book_append_sheet(wb, ws, name);
-    };
-    add(sheets.trips, 'รายเที่ยว', [11, 7, 11, 22, 18, 18, 11, 40, 16, 17, 17, 17, 17, 14, 16, 14, 28, 17, 17]);
-    add(sheets.hawbs, 'รายการ HAWB', [11, 11, 22, 18, 18, 14, 14, 8, 16]);
-    add(sheets.days, 'สรุปรายวัน', [12, 12, 12, 14, 16, 16]);
-    const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    const out = Exporter.buildWorkbook(list, db.stations, db.settings, Date.now());
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = `ap-station-${(from || list[0].date).replace(/-/g, '')}${to && to !== from ? '-' + to.replace(/-/g, '') : ''}.xlsx`;
+    a.download = `trip-report-${(from || list[0].date).replace(/-/g, '')}${to && to !== from ? '-' + to.replace(/-/g, '') : ''}.xlsx`;
     a.click();
     URL.revokeObjectURL(a.href);
     $('export-dlg').close();
@@ -313,7 +308,8 @@
           <div class="hawb-list mono">${t.hawbs.map((h) => esc(h.hawb)).join(' ')}</div></td>
         <td><span class="status ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
         <td class="manual">${gpsTimes(t)}</td>
-        <td class="manual">${waitingCell(t)}</td>
+        <td class="manual">${waitingCell(t, 'pick')}</td>
+        <td class="manual">${waitingCell(t, 'del')}</td>
         <td class="row-actions">
           ${NEXT_AFTER_FILL[t.status] ? `<button class="btn small primary" data-fill="${esc(t.key)}">กรอกแล้ว</button>` : ''}
           <button class="btn small" data-edit="${esc(t.key)}">แก้ไข</button>
@@ -326,7 +322,7 @@
         `<button class="btn small" id="copy-plates">คัดลอกทะเบียน</button></div>`
       : '';
     $('trips-body').innerHTML = plateLine + `<div class="table-wrap"><table>
-      <thead><tr><th>#</th><th>ทะเบียน / คนขับ</th><th>สถานีรับ → ส่ง</th><th>HAWB</th><th>สถานะ</th><th title="เวลาที่ระบบจับได้จาก GPS">เวลา GPS (เข้า/ออก)</th><th title="นับจากรถเข้าจุดรับ รอฟรีตามตั้งค่า ส่วนเกินปัดตามกติกา">Waiting Time</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>ทะเบียน / คนขับ</th><th>สถานีรับ → ส่ง</th><th>HAWB</th><th>สถานะ</th><th title="เวลาที่ระบบจับได้จาก GPS">เวลา GPS (เข้า/ออก)</th><th title="นับจากรถเข้าจุดรับ ถึงออกจุดรับ รอฟรีตามตั้งค่า ส่วนเกินปัดตามกติกา">Waiting จุดรับ</th><th title="นับจากรถเข้าจุดส่ง ถึงออกจุดส่ง รอฟรีตามตั้งค่า ส่วนเกินปัดตามกติกา">Waiting จุดส่ง</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
     const cp = $('copy-plates');
     if (cp) cp.addEventListener('click', async () => {
@@ -544,6 +540,7 @@
           routeText: t.routeText, routeId: rt.id,
           pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId,
           hawbs: hawbs.map((h) => ({ hawb: h.hawb, packingNo: h.packingNo, total: h.total })),
+          jobNo: t.jobNo || '', booker: t.booker || '',   // ใช้ในรายงานเที่ยววิ่ง (Job order no. / ชื่อผู้จอง)
           status: 'waiting_pickup',
           events: [],
           fileName: st.fileName,
@@ -783,6 +780,11 @@
     $('set-eta-speed').value = s.etaSpeedKmh;
     $('set-wait-free').value = s.waitFreeHours;
     $('set-wait-rate').value = s.waitRate;
+    $('set-wait-free-del').value = s.waitFreeHoursDel;
+    $('set-wait-rate-del').value = s.waitRateDel;
+    $('set-wait-nocharge').value = s.waitNoChargeMin;
+    $('set-wait-rounddown').value = s.waitRoundDownMin;
+    $('set-wait-half').value = s.waitHalfMin;
     $('set-remind').value = s.remindMinutes;
     $('set-sync-url').value = s.syncUrl;
     $('set-sync-key').value = s.syncKey;
@@ -799,6 +801,11 @@
       pollSeconds: poll,
       waitFreeHours: Math.max(0, parseFloat($('set-wait-free').value) || 0),
       waitRate: Math.max(0, parseFloat($('set-wait-rate').value) || 0),
+      waitFreeHoursDel: Math.max(0, parseFloat($('set-wait-free-del').value) || 0),
+      waitRateDel: Math.max(0, parseFloat($('set-wait-rate-del').value) || 0),
+      waitNoChargeMin: Math.max(0, parseInt($('set-wait-nocharge').value, 10) || 0),
+      waitRoundDownMin: Math.max(0, Math.min(59, parseInt($('set-wait-rounddown').value, 10) || 0)),
+      waitHalfMin: Math.max(0, Math.min(59, parseInt($('set-wait-half').value, 10) || 0)),
       etaSpeedKmh: Math.min(120, Math.max(10, parseInt($('set-eta-speed').value, 10) || 40)),
       syncUrl: cleanUrl($('set-sync-url').value),
       syncKey: $('set-sync-key').value.trim(),
@@ -1148,6 +1155,587 @@
     a.href = URL.createObjectURL(new Blob([CcSync.logToCsv(log)], { type: 'text/csv;charset=utf-8' }));
     a.download = 'carrier-connect-log_' + todayStr() + '.csv';
     a.click();
+  });
+
+  // ---------- จองรถ (นำเข้าภาพตารางจองของลูกค้า → จัดคันละ 12 CTN → ทะเบียน/คนขับ → Excel) ----------
+  // เก็บเฉพาะในเครื่องนี้ (db.bookings / db.bkDrivers / db.bkConfig) ไม่ซิงก์ขึ้นคลาวด์ เพราะฐานข้อมูลคนขับมีเบอร์โทรและเลขบัตรประชาชน
+  let bkDate = todayStr();
+  let bkOwnerFilter = '';   // ตัวกรองงานคุณในตาราง ('' = ทั้งหมด)
+  const BK_MOVE_PIN = '1234';   // รหัสก่อนย้ายวันที่
+  let bkImageUrl = null;   // ภาพต้นฉบับ (อยู่ในหน้าจอเท่านั้น ไม่บันทึก) ไว้เทียบเลขกับตาราง
+  const bkIdFmt = (v) => BookingExport.fmtId(v);
+  const bkIdOk = (v) => {   // เลขบัตรประชาชนไทย 13 หลัก + ตัวเลขตรวจสอบ
+    const d = String(v || '').replace(/\D/g, '');
+    if (d.length !== 13) return false;
+    let s = 0;
+    for (let i = 0; i < 12; i++) s += +d[i] * (13 - i);
+    return (11 - (s % 11)) % 10 === +d[12];
+  };
+  const bkDraft = () => {
+    if (!db.bookings[bkDate]) db.bookings[bkDate] = { title: db.bkConfig.title || '', owner: '', rows: [] };
+    return db.bookings[bkDate];
+  };
+  // ทะเบียนที่ระบบ GPS รู้จัก = ทะเบียนที่มีตำแหน่งล่าสุดจาก GPS (syncMeta.pos) + ทะเบียนที่ GPS ติดตามอยู่ในเที่ยวงาน (db.trips)
+  // (Eup API ที่ใช้อยู่ ดึงตำแหน่งได้ทีละทะเบียน ไม่มี API ขอรายชื่อรถทั้งหมด จึงได้เฉพาะทะเบียนที่ระบบเคยเห็น)
+  function bkGpsPlates() {
+    const pos = (db.syncMeta && db.syncMeta.pos) || {}, m = new Map();
+    Object.entries(pos).forEach(([p, v]) => m.set(p, v && v.time ? v.time : ''));
+    db.trips.forEach((t) => {
+      if (!t.plate) return;
+      const at = t.lastPos && t.lastPos.time ? t.lastPos.time : '';
+      if (!m.has(t.plate) || (at && at > (m.get(t.plate) || ''))) m.set(t.plate, at || m.get(t.plate) || '');
+    });
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'th')).map(([plate, time]) => ({ plate, time }));
+  }
+  const BK_CLEAR = '— ไม่ระบุ —';   // ตัวเลือกล้างค่าในช่องค้นหา
+  const bkNorm = (s) => String(s || '').replace(/[^0-9A-Za-zก-๙]/g, '').toLowerCase();
+  // รายการทะเบียนที่เลือกได้ = จาก GPS + ที่เพิ่มเอง (ไม่ซ้ำ)
+  function bkPlateChoices() {
+    const gps = bkGpsPlates().map((x) => x.plate);
+    return [...new Set([...gps, ...(db.bkConfig.plates || [])])];
+  }
+  // รายการคนขับ: ชื่อที่ซ้ำกันเติมเบอร์โทร/ลำดับต่อท้ายให้แยกออก
+  function bkDriverChoices() {
+    const cnt = {};
+    db.bkDrivers.forEach((x) => { const k = bkNorm(x.name); cnt[k] = (cnt[k] || 0) + 1; });
+    return db.bkDrivers.filter((x) => x.name).map((x, i) => ({ id: x.id, label: cnt[bkNorm(x.name)] > 1 ? `${x.name} · ${x.phone || '#' + (i + 1)}` : x.name }));
+  }
+  // ข้อความที่พิมพ์ → ค่าในรายการ: ตรงทั้งคำ (ไม่สนช่องว่าง/ขีด/ตัวพิมพ์) หรือมีรายการเดียวที่มีข้อความนั้นอยู่ · ไม่พบ = undefined
+  function bkResolve(text, items, labelOf) {
+    const n = bkNorm(text);
+    if (!n) return undefined;   // พิมพ์แต่เครื่องหมาย (เช่น "-") ถือว่าไม่พบ ไม่ใช่การล้างค่า
+    const exact = items.find((x) => bkNorm(labelOf(x)) === n);
+    if (exact) return exact;
+    const part = items.filter((x) => bkNorm(labelOf(x)).includes(n));
+    return part.length === 1 ? part[0] : undefined;
+  }
+  const bkSave = () => persist(['bookings']);
+  const bkSaveCfg = () => persist(['bkConfig', 'bkDrivers']);
+
+  // คันเดียวกันใช้ทะเบียน/คนขับร่วมกัน: เก็บไว้ที่ทุกแถวของคัน เมื่อจัดกลุ่มใหม่ (แก้ CTN/ลบแถว) ให้ถือค่าของแถวแรกที่มีค่าในคันนั้น
+  // แถวแต่ละแถวมี owner (งานคุณที่เลือกตอนนำเข้า) · จัดคันแยกตามงานคุณ (ไม่ปนกัน) เรียงตามงานคุณที่ปรากฏก่อน · t.gi = ลำดับคันในรายการทั้งหมด (ใช้อ้างอิงใน data-attribute แม้กรองอยู่)
+  const bkOwners = (d) => [...new Set(d.rows.map((r) => r.owner))];
+  function bkTrucks(d) {
+    d.rows.forEach((r) => { if (r.owner == null) r.owner = d.owner || ''; });   // ตารางเก่าที่ยังไม่มี owner รายแถว
+    const trucks = [];
+    bkOwners(d).forEach((o) => {
+      const idxs = d.rows.map((r, i) => i).filter((i) => d.rows[i].owner === o);
+      // รถแผน (แถวเปล่า plan=true ยังไม่มี HAWB) = 1 แถวต่อ 1 คันเสมอ · แถวที่มีข้อมูลที่ติดกันจัดคันละ 12 CTN ตามปกติ
+      let seg = [];
+      const flush = () => {
+        if (!seg.length) return;
+        const cur = seg;
+        Booking.groupTrucks(cur.map((i) => d.rows[i])).forEach((t) => { t.idx = t.idx.map((k) => cur[k]); t.owner = o; trucks.push(t); });
+        seg = [];
+      };
+      idxs.forEach((i) => { if (d.rows[i].plan) { flush(); trucks.push({ idx: [i], total: 0, status: 'plan', owner: o }); } else seg.push(i); });
+      flush();
+    });
+    trucks.forEach((t, gi) => {
+      t.gi = gi;
+      const pick = (k) => { const r = t.idx.map((i) => d.rows[i]).find((x) => x[k]); return r ? r[k] : ''; };
+      const plate = pick('plate'), driverId = pick('driverId'), seal = pick('seal'), route = pick('route'), tid = pick('tid');
+      t.idx.forEach((i) => { const r = d.rows[i]; r.plate = plate; r.driverId = driverId; r.seal = seal; r.route = route; r.tid = tid; });
+      t.plate = plate; t.driverId = driverId; t.seal = seal; t.route = route; t.tid = tid;
+    });
+    return trucks;
+  }
+
+  const FLAG_TIP = {
+    low: 'OCR ไม่มั่นใจช่องนี้ — ตรวจกับภาพต้นฉบับ',
+    bad: 'อ่านไม่ได้หรือรูปแบบผิด — แก้ให้ถูกต้อง',
+    fixed: 'แก้อัตโนมัติจากเลขลำดับ (ลำดับก่อน/หลังต่อเนื่องกัน)'
+  };
+  function bkCell(r, i, f) {
+    const flag = (r.flags && r.flags[f]) || 'ok';
+    const tip = flag === 'ok' ? '' : FLAG_TIP[flag] + (r.orig && r.orig[f] != null && r.orig[f] !== '' ? ` · อ่านได้เดิม: ${r.orig[f]}` : '');
+    return `<input class="bk-in bk-${flag}${f === 'ctn' ? ' bk-num' : ''}" data-bk="${f}" data-i="${i}" value="${esc(r[f] == null ? '' : r[f])}"${tip ? ` title="${esc(tip)}"` : ''}${f === 'ctn' ? ' inputmode="numeric" size="3"' : ' inputmode="numeric" size="13"'}>`;
+  }
+
+  // keepMgr: ไม่วาดกล่องฐานข้อมูลคนขับใหม่ (กันเคอร์เซอร์หลุดตอนพิมพ์ข้อมูลคนขับข้ามช่อง)
+  function renderBooking(opts) {
+    fillImportOwner();
+    const d = bkDraft(), box = $('bk-body');
+    const mgr = () => { if (!(opts && opts.keepMgr)) renderBkManager(); };
+    if (!d.rows.length) {
+      box.innerHTML = `<div class="bk-bar"><label>วันที่ <input type="date" id="bk-date" value="${esc(bkDate)}"></label><span class="muted">ยังไม่มีตารางของวันที่ ${thDate(bkDate)} — นำเข้าภาพด้านบน หรือวางแผนรถก่อนได้</span><div class="spacer"></div><button class="btn primary" id="bk-plan-open" title="เพิ่มรถเปล่า (ยังไม่มี HAWB) เพื่อใส่ทะเบียน + คนขับ + เส้นทางล่วงหน้า">+ เพิ่มรถ (แผน)</button></div>`;
+      mgr();
+      return;
+    }
+    const all = bkTrucks(d), owners = bkOwners(d);
+    if (bkOwnerFilter && !owners.includes(bkOwnerFilter)) bkOwnerFilter = '';   // งานคุณที่กรองไว้ไม่มีรายการแล้ว
+    const trucks = bkOwnerFilter ? all.filter((t) => t.owner === bkOwnerFilter) : all;
+    const shownRows = trucks.flatMap((t) => t.idx.map((i) => d.rows[i]));
+    const drv = (id) => db.bkDrivers.find((x) => x.id === id);
+    // ช่องทะเบียน/คนขับเป็นช่องพิมพ์ค้นหา + เลือกจากรายการ (input + datalist) · รายการอยู่ใน <datalist> ด้านล่าง
+    const plateList = `<datalist id="bk-plate-list"><option value="${BK_CLEAR}"></option>${bkPlateChoices().map((p) => `<option value="${esc(p)}"></option>`).join('')}</datalist>`;
+    const driverList = `<datalist id="bk-driver-list"><option value="${BK_CLEAR}"></option>${bkDriverChoices().map((x) => `<option value="${esc(x.label)}"></option>`).join('')}</datalist>`;
+    const driverLabelOf = (id) => (bkDriverChoices().find((x) => x.id === id) || {}).label || '';
+    const flagged = shownRows.reduce((n, r) => n + Object.values(r.flags || {}).filter((f) => f && f !== 'ok').length, 0);
+    const partial = trucks.filter((t) => t.status !== 'full' && t.status !== 'plan').length;
+    const planCount = trucks.filter((t) => t.status === 'plan').length;
+    const noAssign = trucks.filter((t) => !t.plate || !t.driverId).length;
+    const hawbCount = shownRows.filter((r) => !r.plan).length;
+    const routes = completeRoutes();
+    const routeText = (r) => `${r.pattern}`;
+    const routeSelect = (t) => `<select class="bk-route" data-bk-route="${t.gi}" title="เส้นทางของคันนี้ — ใช้ตอนส่งไป Tracking เพื่อให้ GPS รู้สถานีรับ-ส่ง"><option value="">— เลือกเส้นทาง —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === t.route ? ' selected' : ''}>${esc(routeText(r))}</option>`).join('')}${t.route && !routes.some((r) => r.id === t.route) ? `<option value="${esc(t.route)}" selected>(เส้นทางถูกลบ)</option>` : ''}</select>`;
+    const total = shownRows.reduce((n, r) => n + (Number(r.ctn) || 0), 0);
+    const ownerLabel = (o) => o || '(ไม่ระบุงานคุณ)';
+    const ownerOpts = (cur) => [...new Set([...(db.bkConfig.owners || []), ...owners.filter(Boolean)])].map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('');
+
+    // คอลัมน์ "งานคุณ" ท้ายตาราง: ผสานแนวตั้งตามช่วงของแต่ละงานคุณ (เหมือนในไฟล์ Excel)
+    const ownerSpan = new Map();   // gi ของคันแรกในช่วง → จำนวนแถวทั้งช่วง
+    let blockStart = null;
+    trucks.forEach((t, n) => {
+      if (n > 0 && trucks[n - 1].owner === t.owner) ownerSpan.set(blockStart, ownerSpan.get(blockStart) + t.idx.length);
+      else { blockStart = t.gi; ownerSpan.set(blockStart, t.idx.length); }
+    });
+    const inTracking = existingHawbs();   // HAWB ที่อยู่ในเที่ยวงาน (Tracking) แล้ว
+    let body = '';
+    trucks.forEach((t, n) => {
+      const dv = drv(t.driverId) || null;
+      const tHawbs = t.idx.map((i) => d.rows[i].hawb).filter(Boolean);
+      const tracked = tHawbs.length > 0 && tHawbs.every((h) => inTracking.has(h));
+      t.idx.forEach((ri, k) => {
+        const r = d.rows[ri], span = t.idx.length;
+        body += `<tr class="bk-r${k === 0 ? ' bk-first' : ''}">`;
+        if (k === 0) body += `<td class="bk-c bk-no" rowspan="${span}">${n + 1}</td>`;
+        body += `<td class="bk-c">${esc(thDate(bkDate))}</td><td class="bk-c">${bkCell(r, ri, 'packing')}</td><td class="bk-c">${bkCell(r, ri, 'hawb')}</td><td class="bk-c">${bkCell(r, ri, 'ctn')}</td>`;
+        if (k === 0) {
+          const cls = t.status === 'full' ? 'ok' : t.status === 'over' ? 'bad' : t.status === 'plan' ? 'plan' : 'part';
+          const sumTxt = t.status === 'plan' ? 'รอ HAWB' : `รวม ${t.total} CTN`;
+          const planSent = t.tid && db.trips.some((x) => x.planTid === t.tid);
+          body += `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-plate-list" data-bk-plate="${t.gi}" value="${esc(t.plate)}" placeholder="พิมพ์ค้นหาทะเบียน" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">` +
+            `<div class="bk-prov">${esc(db.bkConfig.province)}</div><div class="bk-sum ${cls}" title="${t.status === 'full' ? 'ครบ 12 CTN' : t.status === 'over' ? 'เกิน 12 CTN (แถวเดียวเกินความจุ)' : t.status === 'plan' ? 'รถที่วางแผนไว้ — ยังไม่มี HAWB (นำเข้าภาพตารางจองภายหลัง HAWB จะเข้ามาเติมตามลำดับ)' : 'ยังไม่ครบ 12 CTN'}">${sumTxt}</div>${tracked || planSent ? '<div class="bk-trk" title="คันนี้อยู่ในเที่ยวงาน (Tracking) แล้ว">✓ ใน Tracking</div>' : ''}</td>` +
+            `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-driver-list" data-bk-driver="${t.gi}" value="${esc(driverLabelOf(t.driverId))}" placeholder="พิมพ์ค้นหาคนขับ" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ"><input class="bk-seal" data-bk-seal="${t.gi}" value="${esc(t.seal || '')}" placeholder="เลขซิล" autocomplete="off" title="เลขซิลของคันนี้ (ใช้ในใบแจ้งรถเข้า)"></td>` +
+            `<td class="bk-c mono" rowspan="${span}">${dv ? esc(dv.phone || '') : ''}</td><td class="bk-c mono" rowspan="${span}">${dv ? esc(bkIdFmt(dv.idCard)) : ''}</td>` +
+            `<td class="bk-c" rowspan="${span}">${routeSelect(t)}</td>`;
+        }
+        if (k === 0 && ownerSpan.has(t.gi)) body += `<td class="bk-c bk-own" rowspan="${ownerSpan.get(t.gi)}">${esc(ownerLabel(t.owner))}</td>`;
+        body += `<td class="bk-c bk-x"><button class="bk-del" data-bk-del="${ri}" title="ลบแถวนี้">✕</button></td></tr>`;
+      });
+    });
+
+    box.innerHTML = `
+      <div class="bk-bar">
+        <label title="เปิดดูตารางของวันที่อื่น">วันที่ <input type="date" id="bk-date" value="${esc(bkDate)}"></label>
+        <label title="${bkOwnerFilter ? 'ย้ายรายการของ ' + esc(bkOwnerFilter) + ' ไปวันที่อื่น' : 'ย้ายรายการทั้งหมดของวันนี้ไปวันที่อื่น'} (กรณีนำเข้าผิดวัน) — วันที่ในไฟล์ Excel ใช้วันที่ของตาราง">ย้ายไปวันที่ <input type="date" id="bk-redate"></label>
+        <label>หัวเรื่อง <input type="text" id="bk-title" value="${esc(d.title)}" size="22"></label>
+        <label title="ตัวกรองตามงานคุณที่นำเข้าไว้ในวันนี้">กรองงานคุณ <select id="bk-filter"><option value="">ทั้งหมด (${owners.length} งานคุณ · ${all.length} คัน)</option>${owners.map((o) => `<option value="${esc(o)}"${o === bkOwnerFilter ? ' selected' : ''}>${esc(ownerLabel(o))} (${all.filter((t) => t.owner === o).length} คัน · ${d.rows.filter((r) => r.owner === o && !r.plan).length} HAWB)</option>`).join('')}</select></label>
+        ${bkOwnerFilter ? `<label title="ย้ายรายการทั้งหมดของงานคุณนี้ไปเป็นงานคุณอื่น (กรณีเลือกผิดตอนนำเข้า)">ย้ายเป็น <select id="bk-move"><option value="">— เลือก —</option>${ownerOpts(bkOwnerFilter)}</select></label>` : ''}
+        <div class="chips">
+          <span class="chip"><b>${hawbCount}</b> HAWB</span><span class="chip"><b>${trucks.length}</b> คัน</span><span class="chip"><b>${total}</b> CTN</span>
+          ${planCount ? `<span class="chip" title="รถที่วางแผนไว้ ยังไม่มี HAWB"><b>${planCount}</b> คันรอ HAWB</span>` : ''}
+          ${partial ? `<span class="chip bk-chip-warn" title="คันที่ CTN รวมไม่ครบ 12"><b>${partial}</b> คันไม่ครบ 12</span>` : ''}
+          ${flagged ? `<span class="chip bk-chip-bad" title="ช่องที่ OCR ไม่มั่นใจ/แก้อัตโนมัติ — ตรวจกับภาพ"><b>${flagged}</b> ช่องต้องตรวจ</span>` : ''}
+          ${noAssign ? `<span class="chip" title="ยังไม่เลือกทะเบียนหรือคนขับ"><b>${noAssign}</b> คันยังไม่ระบุรถ/คนขับ</span>` : ''}
+        </div>
+        <div class="spacer"></div>
+        <button class="btn" id="bk-plan-open" title="เพิ่มรถเปล่า (ยังไม่มี HAWB) เพื่อใส่ทะเบียน + คนขับ + เส้นทางล่วงหน้า">+ เพิ่มรถ (แผน)</button>
+        <button class="btn" id="bk-add">+ เพิ่มแถว</button>
+        <button class="btn primary" id="bk-send" title="สร้างเที่ยวงานจากตารางนี้ให้ GPS ติดตาม (เหมือนนำเข้าไฟล์ Truck Detail) — ดูตัวอย่างก่อนยืนยัน">ส่งไป Tracking</button>
+        <button class="btn" id="bk-export">ส่งออก Excel</button>
+        <button class="btn" id="bk-export2" title="ไม่มีหัวเรื่อง ไม่มีคอลัมน์วันที่และงานคุณ: No. · PACKING NO. · HAWB · Total · Truck · Driver · Tel. · ID card number">ส่งออก Excel (แบบย่อ)</button>
+        <button class="btn" id="bk-export3" title="ตารางแยกต่อคัน: Driver Name · Role · Contact no. · Company · Last 4 digit ID · Truck Type · Plate + เลขซิล (Date To = Date From, ประเภทรถ 6W)">ส่งออกใบแจ้งรถเข้า</button>
+        <button class="btn ghost danger" id="bk-clear">ล้างตารางวันนี้</button>
+      </div>
+      ${bkImageUrl ? `<details class="bk-img"><summary>ภาพต้นฉบับ (เทียบกับตารางด้านล่าง)</summary><img src="${bkImageUrl}" alt="ภาพตารางจอง"></details>` : ''}
+      ${plateList}${driverList}
+      <div class="table-wrap bk-wrap"><table class="bk-tbl">
+        <thead><tr><th>No.</th><th>วันที่</th><th>PACKING NO.</th><th>HAWB</th><th>Total</th><th>Truck</th><th>Driver</th><th>Tel.</th><th>ID card number</th><th>เส้นทาง</th><th>งานคุณ</th><th></th></tr></thead>
+        <tbody>${body}</tbody></table></div>
+      <p class="muted" style="margin-top:6px">จัดคัน: เรียงตามลำดับในตาราง สะสม CTN จนครบ 12 แล้วขึ้นคันใหม่ (ถ้าแถวถัดไปทำให้เกิน 12 จะปิดคันเดิมแล้วเริ่มคันใหม่) · แก้ HAWB/PACKING/CTN ในช่องได้ ระบบจัดคันใหม่ให้ทันที</p>`;
+    mgr();
+    if (bkSendOpen) renderBkSend();   // ตัวอย่างการส่ง Tracking ที่เปิดอยู่ ต้องคำนวณใหม่ตามตารางล่าสุด
+  }
+  // (ส่วนวางแผนรถอยู่ด้านล่าง: renderBkPlan)
+
+  // ----- ฐานข้อมูลคนขับ / ทะเบียนรถ -----
+  function renderBkManager() {
+    const cfg = db.bkConfig, box = $('bk-mgr-body');
+    $('bk-mgr-sum').textContent = `· คนขับ ${db.bkDrivers.length} คน · ทะเบียนจาก GPS ${bkGpsPlates().length} คัน · ข้อมูลคนขับเก็บในเครื่องนี้เท่านั้น`;
+    box.innerHTML = `
+      <div class="bk-mgr-grid">
+        <div>
+          <h3 class="bk-h">ทะเบียนรถ <span class="muted">(ตัวเลือกในช่อง Truck)</span></h3>
+          <p class="muted" style="margin:0 0 8px">ดึงจาก <b>GPS</b> อัตโนมัติ: <b>${bkGpsPlates().length}</b> คัน (ทะเบียนที่มีตำแหน่งล่าสุด + ทะเบียนในเที่ยวงาน) · ถ้าไม่เห็นรถที่ต้องการ ให้เพิ่มเองด้านล่าง</p>
+          <label>จังหวัด (ตายตัวทุกคัน) <input type="text" id="bk-prov" value="${esc(cfg.province)}"></label>
+          <div class="muted" style="margin-bottom:4px">ทะเบียนเพิ่มเอง (สำรอง)</div>
+          <div class="bk-plates">${cfg.plates.map((p, i) => `<span class="chip">${esc(p)} <button class="bk-del" data-bk-plate-del="${i}" title="ลบ">✕</button></span>`).join('') || '<span class="muted">ไม่มี</span>'}</div>
+          <div class="bk-add-row"><input type="text" id="bk-plate-new" placeholder="เช่น 70-1234" size="12"><button class="btn" id="bk-plate-add">เพิ่มทะเบียน</button></div>
+        </div>
+        <div>
+          <h3 class="bk-h">คนขับ <span class="muted">(ชื่อ · เบอร์โทร · เลขบัตรประชาชน 13 หลัก)</span></h3>
+          <div class="table-wrap"><table class="bk-dtbl"><thead><tr><th>ชื่อ-สกุล</th><th>เบอร์โทร</th><th>เลขบัตรประชาชน</th><th></th></tr></thead><tbody>
+            ${db.bkDrivers.map((x) => `<tr><td><input data-bk-d="name" data-id="${esc(x.id)}" value="${esc(x.name)}" size="20"></td>
+              <td><input data-bk-d="phone" data-id="${esc(x.id)}" value="${esc(x.phone)}" size="13"></td>
+              <td><input data-bk-d="idCard" data-id="${esc(x.id)}" value="${esc(bkIdFmt(x.idCard))}" size="20" class="${x.idCard && !bkIdOk(x.idCard) ? 'bk-bad' : ''}" title="${x.idCard && !bkIdOk(x.idCard) ? 'เลขบัตรไม่ถูกต้อง (ไม่ครบ 13 หลักหรือตัวเลขตรวจสอบผิด)' : ''}"></td>
+              <td><button class="bk-del" data-bk-d-del="${esc(x.id)}" title="ลบคนขับ">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">ยังไม่มีคนขับ — กด "เพิ่มคนขับ"</td></tr>'}
+          </tbody></table></div>
+          <div class="btn-row"><button class="btn" id="bk-d-add">+ เพิ่มคนขับ</button></div>
+          <p class="muted" style="margin-top:6px">ข้อมูลนี้เก็บเฉพาะในเครื่องนี้ (ไม่ซิงก์ขึ้นคลาวด์) แต่จะปรากฏในไฟล์ Excel ที่ส่งออก — ส่งต่อไฟล์เฉพาะผู้ที่เกี่ยวข้อง</p>
+        </div>
+      </div>`;
+  }
+
+  // ----- เหตุการณ์ (ผูกครั้งเดียวที่ตัวห่อ) -----
+  const bkBody = $('bk-body'), bkMgr = $('bk-mgr-body');
+  bkBody.addEventListener('change', (e) => {
+    const t = e.target, d = bkDraft();
+    if (t.id === 'bk-date') { if (t.value) { bkDate = t.value; renderBooking(); } return; }
+    if (t.id === 'bk-title') { d.title = t.value; bkSave(); return; }
+    if (t.id === 'bk-redate') {   // ย้ายรายการ (ของงานคุณที่กรองอยู่ หรือทั้งหมดถ้าไม่ได้กรอง) ไปวันที่อื่น
+      const to = t.value;
+      if (!to || to === bkDate) return;
+      const moving = d.rows.filter((r) => !bkOwnerFilter || r.owner === bkOwnerFilter);
+      if (!moving.length) return;
+      // ต้องใส่รหัสก่อนย้ายวันที่ (กันกดพลาด — เป็นแค่ด่านเตือนในหน้านี้ ไม่ใช่ระบบรักษาความปลอดภัยจริง)
+      const pin = prompt('ย้ายวันที่เป็นการแก้ข้อมูลสำคัญ — ใส่รหัสเพื่อดำเนินการต่อ');
+      if (pin !== BK_MOVE_PIN) { t.value = ''; if (pin !== null) toast('รหัสไม่ถูกต้อง', true); return; }
+      const target = db.bookings[to];
+      if (!confirm(`ย้าย ${moving.length} แถว${bkOwnerFilter ? ` ของ ${bkOwnerFilter}` : ''} จากวันที่ ${thDate(bkDate)} ไปวันที่ ${thDate(to)}?` + (target && target.rows.length ? `\n(วันที่ ${thDate(to)} มีรายการอยู่แล้ว ${target.rows.length} แถว จะนำไปต่อท้าย)` : ''))) { t.value = ''; return; }
+      if (!target) db.bookings[to] = { title: d.title, owner: '', rows: [] };
+      db.bookings[to].rows.push(...moving);
+      d.rows = d.rows.filter((r) => !moving.includes(r));
+      if (!d.rows.length) delete db.bookings[bkDate];
+      bkDate = to;
+      bkSave(); renderBooking(); toast(`ย้ายไปวันที่ ${thDate(to)} แล้ว`);
+      return;
+    }
+    if (t.id === 'bk-filter') { bkOwnerFilter = t.value; renderBooking(); return; }
+    if (t.id === 'bk-move') {   // ย้ายรายการทั้งหมดของงานคุณที่กรองอยู่ไปเป็นงานคุณอื่น (รวมเข้ากับของเดิมถ้ามี)
+      const to = t.value, from = bkOwnerFilter;
+      if (!to || to === from) return;
+      if (!confirm(`ย้ายรายการของ ${from || '(ไม่ระบุ)'} ทั้งหมดไปเป็น ${to}?`)) { t.value = ''; return; }
+      d.rows.forEach((r) => { if (r.owner === from) r.owner = to; });
+      bkOwnerFilter = to; bkSave(); renderBooking();
+      return;
+    }
+    if (t.dataset.bk) {   // แก้ช่อง HAWB / PACKING / CTN → ล้างธงเตือนของช่องนั้นแล้วจัดคันใหม่
+      const r = d.rows[+t.dataset.i], f = t.dataset.bk;
+      if (!r) return;
+      const v = t.value.trim();
+      r[f] = f === 'ctn' ? (v === '' ? null : Number(v.replace(/\D/g, '')) || null) : v.replace(/\D/g, '');
+      r.flags = { ...(r.flags || {}), [f]: 'ok' };
+      if (r.plan && v) r.plan = false;   // พิมพ์ข้อมูลลงแถวของรถแผน = กลายเป็นแถวข้อมูลปกติ (รหัสรถแผน tid ยังอยู่ ส่ง Tracking ต่อเที่ยวเดิมได้)
+      bkSave(); renderBooking();
+      return;
+    }
+    if (t.dataset.bkSeal != null) {   // เลขซิลต่อคัน (เก็บที่ทุกแถวของคัน)
+      const truck = bkTrucks(d)[+t.dataset.bkSeal];
+      if (!truck) return;
+      truck.idx.forEach((i) => { d.rows[i].seal = t.value.trim(); });
+      bkSave();
+      return;
+    }
+    if (t.dataset.bkRoute != null) {   // เส้นทางต่อคัน (อ้างอิงฐานข้อมูลเส้นทาง) — ใช้ตอนส่ง Tracking
+      const truck = bkTrucks(d)[+t.dataset.bkRoute];
+      if (!truck) return;
+      truck.idx.forEach((i) => { d.rows[i].route = t.value; });
+      if (t.value) db.bkConfig.lastRouteId = t.value;
+      bkSave(); bkSaveCfg(); renderBooking();
+      return;
+    }
+    if (t.dataset.bkPlate != null || t.dataset.bkDriver != null) {
+      const isPlate = t.dataset.bkPlate != null, n = +(isPlate ? t.dataset.bkPlate : t.dataset.bkDriver);
+      const truck = bkTrucks(d)[n];   // n = ลำดับคันในรายการทั้งหมด (ไม่ใช่ลำดับที่แสดงตอนกรอง)
+      if (!truck) return;
+      // ช่องพิมพ์ค้นหา: แปลงข้อความที่พิมพ์/เลือกเป็นค่าในรายการ · ล้างช่อง/เลือก "— ไม่ระบุ —" = ล้างค่า · ไม่พบ = แจ้งเตือนแล้วคืนค่าเดิม
+      const text = t.value.trim();
+      let val = '';
+      if (text && text !== BK_CLEAR) {
+        const hit = isPlate ? bkResolve(text, bkPlateChoices(), (p) => p) : bkResolve(text, bkDriverChoices(), (x) => x.label);
+        if (hit === undefined) {
+          if (isPlate && bkNorm(text) === bkNorm(truck.plate)) return renderBooking();   // ค่าเดิมที่ไม่อยู่ในรายการแล้ว คงไว้
+          toast(`ไม่พบ${isPlate ? 'ทะเบียน' : 'คนขับ'} "${text}" ในรายการ — เลือกจากรายการที่แสดง${isPlate ? ' หรือเพิ่มทะเบียนในกล่องฐานข้อมูล' : ' หรือเพิ่มคนขับในกล่องฐานข้อมูล'}`, true);
+          return renderBooking();
+        }
+        val = isPlate ? hit : hit.id;
+      }
+      truck.idx.forEach((i) => { d.rows[i][isPlate ? 'plate' : 'driverId'] = val; });
+      bkSave(); renderBooking();
+    }
+  });
+  // ช่องค้นหา: คลิกแล้วล้างข้อความชั่วคราวเพื่อให้เห็นรายการทั้งหมด (datalist กรองตามข้อความที่มีอยู่) · ออกจากช่องโดยไม่เลือก = คืนค่าเดิม
+  bkBody.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('bk-combo')) { t.dataset.prev = t.value; t.value = ''; } });
+  bkBody.addEventListener('focusout', (e) => { const t = e.target; if (t.classList && t.classList.contains('bk-combo') && t.value === '' && t.dataset.prev != null) t.value = t.dataset.prev; });
+  bkBody.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = bkDraft();
+    if (b.dataset.bkDel != null) { d.rows.splice(+b.dataset.bkDel, 1); bkSave(); renderBooking(); return; }
+    if (b.id === 'bk-add') {
+      const owner = bkOwnerFilter || (d.rows.length ? d.rows[d.rows.length - 1].owner : '') || db.bkConfig.lastOwner || '';
+      d.rows.push({ hawb: '', packing: '', ctn: null, owner, plate: '', driverId: '', flags: {}, orig: {} }); bkSave(); renderBooking(); return;
+    }
+    if (b.id === 'bk-clear') {
+      const only = bkOwnerFilter && bkOwners(d).includes(bkOwnerFilter);
+      const n = only ? d.rows.filter((r) => r.owner === bkOwnerFilter).length : d.rows.length;
+      if (!confirm(only ? `ล้างรายการของ ${bkOwnerFilter || '(ไม่ระบุ)'} วันที่ ${thDate(bkDate)} (${n} แถว)? งานคุณอื่นไม่ถูกแตะ` : `ล้างตารางจองทั้งหมดของวันที่ ${thDate(bkDate)} (${n} แถว)?`)) return;
+      if (only) { d.rows = d.rows.filter((r) => r.owner !== bkOwnerFilter); bkOwnerFilter = ''; } else { delete db.bookings[bkDate]; bkImageUrl = null; }
+      bkSave(); renderBooking(); return;
+    }
+    if (b.id === 'bk-export') bkExport();
+    if (b.id === 'bk-export2') bkExport('compact');
+    if (b.id === 'bk-export3') bkExport('access');
+    if (b.id === 'bk-plan-open') { bkPlanOpen = true; renderBkPlan(); $('bk-plan-box').scrollIntoView({ block: 'nearest' }); }
+    if (b.id === 'bk-send') { bkSendOpen = true; renderBkSend(); $('bk-send-box').scrollIntoView({ block: 'nearest' }); }
+  });
+
+  // kind: ไม่ระบุ = แบบเต็ม · 'compact' = แบบย่อ · 'access' = ใบแจ้งรถเข้า
+  function bkExport(kind) {
+    const d = bkDraft();
+    if (!d.rows.length) return toast('ยังไม่มีข้อมูล', true);
+    // ส่งออกตามตัวกรองที่เลือก: กรองงานคุณอยู่ = เฉพาะงานคุณนั้น (เลขคันเริ่ม 1) · ทั้งหมด = ทุกงานคุณในชีตเดียว ช่อง "งานคุณ" ผสานแยกเป็นช่วง ๆ
+    const trucks = bkTrucks(d).filter((t) => !bkOwnerFilter || t.owner === bkOwnerFilter)
+      .map((t) => ({ ...t, plate: t.plate, driver: db.bkDrivers.find((x) => x.id === t.driverId) || null }));
+    if (!trucks.length) return toast('ไม่มีรายการตามตัวกรองนี้', true);
+    const data = { date: bkDate, title: d.title, province: db.bkConfig.province, rows: d.rows, trucks };
+    const bytes = kind === 'compact' ? BookingExport.buildCompact(data)
+      : kind === 'access' ? BookingExport.buildAccess({ ...data, truckType: db.bkConfig.truckType, company: db.bkConfig.company, role: db.bkConfig.role })
+        : BookingExport.build(data);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `${kind === 'access' ? 'access' : 'booking' + (kind === 'compact' ? '-compact' : '')}-${bkDate.replace(/-/g, '')}${bkOwnerFilter ? '-' + bkOwnerFilter : ''}.xlsx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('ส่งออกแล้ว');
+  }
+
+  bkMgr.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 'bk-prov') { db.bkConfig.province = t.value.trim() || db.bkConfig.province; bkSaveCfg(); renderBooking(); return; }
+    if (t.dataset.bkD) {
+      const x = db.bkDrivers.find((y) => y.id === t.dataset.id);
+      if (!x) return;
+      const f = t.dataset.bkD;
+      x[f] = f === 'idCard' ? t.value.replace(/\D/g, '').slice(0, 13) : t.value.trim();
+      if (f === 'idCard') {   // จัดรูปแบบและขึ้นเตือนที่ช่องเดิม ไม่วาดทั้งกล่องใหม่
+        t.value = bkIdFmt(x.idCard);
+        const bad = x.idCard && !bkIdOk(x.idCard);
+        t.classList.toggle('bk-bad', !!bad);
+        t.title = bad ? 'เลขบัตรไม่ถูกต้อง (ไม่ครบ 13 หลักหรือตัวเลขตรวจสอบผิด)' : '';
+      }
+      bkSaveCfg(); renderBooking({ keepMgr: true });
+    }
+  });
+  bkMgr.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'bk-plate-add') {
+      const v = $('bk-plate-new').value.trim();
+      if (!v) return;
+      if (!db.bkConfig.plates.includes(v)) db.bkConfig.plates.push(v);
+      bkSaveCfg(); renderBooking(); return;
+    }
+    if (b.dataset.bkPlateDel != null) { db.bkConfig.plates.splice(+b.dataset.bkPlateDel, 1); bkSaveCfg(); renderBooking(); return; }
+    if (b.id === 'bk-d-add') { db.bkDrivers.push({ id: uid('drv'), name: '', phone: '', idCard: '' }); bkSaveCfg(); renderBooking(); return; }
+    if (b.dataset.bkDDel != null) {
+      const x = db.bkDrivers.find((y) => y.id === b.dataset.bkDDel);
+      if (!x || !confirm(`ลบคนขับ "${x.name || '(ไม่มีชื่อ)'}"?`)) return;
+      db.bkDrivers = db.bkDrivers.filter((y) => y.id !== x.id);
+      Object.values(db.bookings).forEach((bk) => bk.rows.forEach((r) => { if (r.driverId === x.id) r.driverId = ''; }));
+      bkSaveCfg(); bkSave(); renderBooking();
+    }
+  });
+
+  // ----- วางแผนรถ: เพิ่มรถเปล่า (ยังไม่มี HAWB) ใส่ทะเบียน + คนขับ + เลขซิล ล่วงหน้า (ใช้ออกใบแจ้งรถเข้า/ตารางแบบย่อ/ส่ง Tracking ก่อนลูกค้าส่งตารางจอง) -----
+  // ต้องเลือก "เส้นทาง" จากฐานข้อมูลเส้นทางก่อนเพิ่ม เพื่อให้ GPS รู้ว่ารถคันนี้รับ-ส่งที่สถานีไหน
+  // ภายหลังนำเข้าภาพตารางจองของงานคุณเดียวกัน HAWB จะเข้ามาเติมในรถแผนตามลำดับ (ทะเบียน/คนขับ/เส้นทาง/เลขซิลคงเดิม)
+  let bkPlanOpen = false;
+  function renderBkPlan() {
+    const box = $('bk-plan-box');
+    if (!bkPlanOpen) { box.innerHTML = ''; return; }
+    const routes = completeRoutes(), cfg = db.bkConfig;
+    const stName = (id) => (stationById(id) || {}).name || '?';
+    const prevRoute = $('bk-plan-route') ? $('bk-plan-route').value : (routes.some((r) => r.id === cfg.lastRouteId) ? cfg.lastRouteId : '');
+    const prevOwner = $('bk-plan-owner') ? $('bk-plan-owner').value : (bkOwnerFilter || cfg.lastOwner || '');
+    const prevN = $('bk-plan-n') ? $('bk-plan-n').value : '1';
+    box.innerHTML = `<div class="notice info bk-send">
+      <h3>เพิ่มรถ (แผน) — วันที่ ${esc(thDate(bkDate))}</h3>
+      ${routes.length ? `<div class="bk-plan-row">
+        <label>เส้นทาง (เลือกก่อนเพิ่ม) <select id="bk-plan-route"><option value="">— เลือกเส้นทาง —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === prevRoute ? ' selected' : ''}>${esc(r.pattern)} · ${esc(stName(r.pickupStationId))} → ${esc(stName(r.deliveryStationId))}</option>`).join('')}</select></label>
+        <label>งานคุณ <select id="bk-plan-owner"><option value="">— เลือก —</option>${(cfg.owners || []).map((o) => `<option${o === prevOwner ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+        <label>จำนวนคัน <input type="number" id="bk-plan-n" min="1" max="30" value="${esc(prevN)}" style="width:80px"></label>
+        <button class="btn primary" id="bk-plan-add">เพิ่มรถ</button>
+        <button class="btn ghost" id="bk-plan-cancel">ปิด</button>
+      </div>
+      <div class="muted" style="margin-top:6px">เพิ่มแล้วใส่ทะเบียน/คนขับ/เลขซิลในตารางได้เลย · เส้นทางเปลี่ยนได้ต่อคันในคอลัมน์ "เส้นทาง" · HAWB ว่างไว้ก่อน (เติมเมื่อนำเข้าภาพตารางจอง)</div>`
+        : '<div class="notice warn">ยังไม่มีเส้นทางที่ตั้งสถานีครบ — ไปเพิ่มที่แท็บ "เส้นทาง" ก่อน</div><div class="btn-row"><button class="btn ghost" id="bk-plan-cancel">ปิด</button></div>'}
+    </div>`;
+    $('bk-plan-cancel').addEventListener('click', () => { bkPlanOpen = false; renderBkPlan(); });
+    const add = $('bk-plan-add');
+    if (add) add.addEventListener('click', () => {
+      const route = $('bk-plan-route').value, owner = $('bk-plan-owner').value, n = Math.max(1, Math.min(30, parseInt($('bk-plan-n').value, 10) || 1));
+      if (!route) { $('bk-plan-route').classList.add('need'); return toast('เลือกเส้นทางก่อนเพิ่มรถ', true); }
+      if (!owner) { $('bk-plan-owner').classList.add('need'); return toast('เลือกงานคุณก่อนเพิ่มรถ', true); }
+      const d = bkDraft();
+      d.rows.forEach((r) => { if (r.owner == null) r.owner = d.owner || ''; });
+      for (let i = 0; i < n; i++) d.rows.push({ hawb: '', packing: '', ctn: null, owner, plan: true, tid: uid('pt'), route, plate: '', driverId: '', seal: '', flags: {}, orig: {} });
+      db.bkConfig.lastRouteId = route; db.bkConfig.lastOwner = owner;
+      bkOwnerFilter = owner;
+      bkPlanOpen = false;
+      persist(['bookings', 'bkConfig']);
+      renderBkPlan(); renderBooking();
+      toast(`เพิ่มรถ ${n} คัน (${owner})`);
+    });
+  }
+
+  // ----- ส่งแผนไป Tracking (เหมือนนำเข้าไฟล์ Truck Detail: ดูตัวอย่าง → ยืนยัน → สร้างเที่ยวงานให้ GPS ติดตาม) -----
+  // ส่งเฉพาะ ทะเบียน · ชื่อคนขับ · HAWB/Packing/CTN · งานคุณ — ไม่ส่งเบอร์โทร/เลขบัตรประชาชน (เที่ยวงานซิงก์ขึ้นคลาวด์ร่วมกับทีม)
+  let bkSendOpen = false;
+  // defRoute = เส้นทางเริ่มต้นจากกล่องส่ง (ใช้กับคันที่ยังไม่ได้ตั้งเส้นทางในตาราง) · ไม่เดาเส้นทางให้: คันที่ไม่มีเส้นทางจะถูกข้าม
+  function bkSendPlan(defRoute) {
+    const d = bkDraft(), exist = existingHawbs();
+    return bkTrucks(d).filter((t) => !bkOwnerFilter || t.owner === bkOwnerFilter).map((t) => {
+      const rows = t.idx.map((i) => d.rows[i]).filter((r) => r.hawb);
+      const fresh = rows.filter((r) => !exist.has(r.hawb));
+      const drv = db.bkDrivers.find((x) => x.id === t.driverId);
+      const rt = routeById(t.route) || routeById(defRoute) || null;
+      const planTrip = t.tid ? db.trips.find((x) => x.planTid === t.tid) : null;
+      let status;
+      if (!t.plate) status = 'noplate';
+      else if (!rt) status = 'noroute';
+      else if (!rows.length) status = t.status === 'plan' ? (planTrip ? 'done' : 'okplan') : 'nohawb';
+      else status = fresh.length ? 'ok' : 'done';
+      return { gi: t.gi, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status };
+    });
+  }
+  const SEND_LABEL = {
+    ok: 'พร้อมส่ง', okplan: 'พร้อมส่ง (รอ HAWB — GPS เริ่มจับเวลาเข้า-ออกสถานีได้เลย)', noplate: 'ยังไม่เลือกทะเบียน — ข้าม',
+    noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', nohawb: 'ไม่มี HAWB — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม'
+  };
+  const SEND_READY = (p) => p.status === 'ok' || p.status === 'okplan';
+
+  function renderBkSend() {
+    const box = $('bk-send-box');
+    if (!bkSendOpen) { box.innerHTML = ''; return; }
+    const routes = completeRoutes();
+    const cur = routes.some((r) => r.id === db.bkConfig.lastRouteId) ? db.bkConfig.lastRouteId : '';
+    const prevSel = $('bk-send-route');
+    const defRoute = prevSel ? prevSel.value : cur;   // คงค่าที่เลือกไว้ตอนวาดใหม่
+    const plan = bkSendPlan(defRoute), ready = plan.filter(SEND_READY);
+    const stName = (id) => (stationById(id) || {}).name || '?';
+    const rtLabel = (r) => `${r.pattern} · ${stName(r.pickupStationId)} → ${stName(r.deliveryStationId)}`;
+    box.innerHTML = `<div class="notice info bk-send">
+      <h3>ส่งแผนไป Tracking — วันที่ ${esc(thDate(bkDate))}${bkOwnerFilter ? ` · ${esc(bkOwnerFilter)}` : ' · ทุกงานคุณ'}</h3>
+      ${routes.length
+        ? `<label>เส้นทางเริ่มต้น (ใช้กับคันที่ยังไม่ได้เลือกเส้นทางในตาราง) <select id="bk-send-route"><option value="">— ไม่ระบุ (ข้ามคันที่ไม่มีเส้นทาง) —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === defRoute ? ' selected' : ''}>${esc(rtLabel(r))}</option>`).join('')}</select></label>`
+        : '<div class="notice warn">ยังไม่มีเส้นทางที่ตั้งสถานีครบ — ไปเพิ่มที่แท็บ "เส้นทาง" ก่อน</div>'}
+      <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>คัน</th><th>ทะเบียน</th><th>คนขับ</th><th>งานคุณ</th><th>เส้นทาง (รับ → ส่ง)</th><th>HAWB (ใหม่/ทั้งหมด)</th><th>สถานะ</th></tr></thead><tbody>
+        ${plan.map((p, n) => `<tr><td class="num">${n + 1}</td><td><b>${esc(p.plate || '-')}</b></td><td>${esc(p.driver || '-')}</td><td>${esc(p.owner || '-')}</td><td class="${p.rt ? '' : 'muted'}">${p.rt ? esc(stName(p.rt.pickupStationId) + ' → ' + stName(p.rt.deliveryStationId)) : '-'}</td><td>${p.fresh.length}/${p.rows.length}</td><td class="${SEND_READY(p) ? '' : 'muted'}">${SEND_READY(p) ? '✅ ' : '⏭ '}${SEND_LABEL[p.status]}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีรายการ</td></tr>'}
+      </tbody></table></div>
+      <div class="confirm-bar" style="margin-top:8px">
+        <button class="btn primary" id="bk-send-go"${ready.length ? '' : ' disabled'}>ส่ง ${ready.length} เที่ยวไป Tracking</button>
+        <button class="btn ghost" id="bk-send-cancel">ยกเลิก</button>
+        <span class="muted">เส้นทางบอก GPS ว่ารถคันนี้รับ-ส่งที่สถานีไหน เพื่อบันทึกเวลาเข้า-ออกสถานีให้ถูก · HAWB ที่มีใน Tracking แล้วจะไม่ส่งซ้ำ · ไม่ส่งเบอร์โทร/เลขบัตร</span>
+      </div></div>`;
+    const sel = $('bk-send-route');
+    if (sel) sel.addEventListener('change', () => { db.bkConfig.lastRouteId = sel.value || db.bkConfig.lastRouteId; bkSaveCfg(); renderBkSend(); });
+    $('bk-send-cancel').addEventListener('click', () => { bkSendOpen = false; renderBkSend(); });
+    $('bk-send-go').addEventListener('click', bkSendCommit);
+  }
+
+  async function bkSendCommit() {
+    const sel = $('bk-send-route');
+    const ready = bkSendPlan(sel ? sel.value : '').filter(SEND_READY);
+    if (!ready.length) return toast('ไม่มีเที่ยวที่พร้อมส่ง', true);
+    const exist = existingHawbs();
+    let added = 0, addedHawb = 0, waiting = 0;
+    for (const p of ready) {
+      const rt = p.rt;
+      const hawbs = p.fresh.filter((r) => !exist.has(r.hawb));   // กันกรณี HAWB ซ้ำข้ามคันในการส่งครั้งเดียวกัน
+      if (!hawbs.length && p.status !== 'okplan') continue;
+      // รถแผนมีรหัส tid คงที่ → ส่งซ้ำ/ส่ง HAWB เพิ่มทีหลังแล้วต่อเข้าเที่ยวเดิม ไม่สร้างเที่ยวใหม่
+      const key = p.tid ? `${bkDate}|${p.plate}|p${p.tid}` : `${bkDate}|${p.plate}|b${p.gi + 1}`;
+      const items = hawbs.map((r) => ({ hawb: r.hawb, packingNo: r.packing || '', total: r.ctn == null ? '' : String(r.ctn) }));
+      const prev = (p.tid && db.trips.find((x) => x.planTid === p.tid)) || db.trips.find((x) => x.key === key);
+      if (prev) {
+        prev.hawbs.push(...items);
+        if (!(prev.events || []).length) {   // ยังไม่มีเวลาจาก GPS: แก้ทะเบียน/คนขับ/เส้นทางตามแผนล่าสุดได้
+          Object.assign(prev, { plate: p.plate, driver: p.driver, routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId });
+        }
+      } else {
+        db.trips.push({
+          key, date: bkDate, no: String(p.gi + 1), plate: p.plate, driver: p.driver,
+          routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId,
+          hawbs: items, booker: p.owner || '', ...(p.tid ? { planTid: p.tid } : {}),
+          status: 'waiting_pickup', events: [], fileName: 'จองรถ ' + bkDate, importedAt: new Date().toISOString()
+        });
+        added++;
+        if (!items.length) waiting++;
+      }
+      hawbs.forEach((r) => exist.set(r.hawb, p));
+      addedHawb += hawbs.length;
+    }
+    await persist(['trips', 'bkConfig']);
+    bkSendOpen = false;
+    renderBkSend(); renderBooking();
+    $('trips-date').value = bkDate;
+    showTab('trips');   // เหมือนนำเข้าไฟล์: ไปดูเที่ยวงานของวันนั้นเลย
+    toast(`ส่งไป Tracking ${added} เที่ยว ${addedHawb} HAWB` + (waiting ? ` (รอ HAWB ${waiting} เที่ยว)` : ''));
+  }
+
+  // ----- นำเข้าภาพ -----
+  // ดรอปดาวน์ "งานคุณ" ก่อนนำเข้า: ต้องเลือกก่อนทุกครั้ง แถวที่อ่านได้จะผูกกับงานคุณนี้ (นำเข้าหลายภาพ/หลายงานคุณในวันเดียวกันได้)
+  function fillImportOwner() {
+    const sel = $('bk-imp-owner'), cur = db.bkConfig.lastOwner || '';
+    sel.innerHTML = '<option value="">— เลือกงานคุณก่อนนำเข้า —</option>' + (db.bkConfig.owners || []).map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('');
+  }
+  $('bk-imp-owner').addEventListener('change', (e) => { db.bkConfig.lastOwner = e.target.value; bkSaveCfg(); e.target.classList.remove('need'); });
+
+  async function bkImport(file) {
+    if (!file || !/^image\//.test(file.type)) return toast('เลือกไฟล์ภาพ (PNG / JPG)', true);
+    const prog = $('bk-progress'), drop = $('bk-drop'), owner = $('bk-imp-owner').value;
+    if (!owner) {   // ต้องเลือกงานคุณก่อน ไม่งั้นไม่รู้ว่าตารางนี้เป็นของใคร
+      $('bk-imp-owner').classList.add('need'); $('bk-imp-owner').focus();
+      prog.textContent = 'เลือก "งานคุณ" ก่อนนำเข้าภาพ';
+      return toast('เลือกงานคุณก่อนนำเข้าภาพ', true);
+    }
+    drop.classList.add('busy');
+    try {
+      const res = await Ocr.recognizeFile(file, (m) => { prog.textContent = m; });
+      if (!res.rows.length) { prog.textContent = 'ไม่พบแถวข้อมูล HAWB ในภาพ — ตรวจว่าภาพเห็นหัวตารางและตัวเลขชัดเจน'; return toast('อ่านภาพไม่พบแถวข้อมูล', true); }
+      const d = bkDraft();
+      d.rows.forEach((r) => { if (r.owner == null) r.owner = d.owner || ''; });
+      const planRows = d.rows.filter((r) => r.owner === owner && r.plan);   // รถแผนของงานคุณนี้ที่ยังรอ HAWB
+      const mine = d.rows.filter((r) => r.owner === owner && !r.plan).length;
+      // นำเข้างานคุณเดิมซ้ำ = แทนที่เฉพาะของงานคุณนั้น งานคุณอื่นในวันเดียวกันไม่ถูกแตะ (รถแผนที่ยังว่างยังอยู่)
+      if (mine && !confirm(`${owner} มีรายการของวันที่ ${thDate(bkDate)} อยู่แล้ว ${mine} แถว — แทนที่ด้วยภาพนี้ (${res.rows.length} แถว)?\n(งานคุณอื่นในวันเดียวกันไม่ถูกแตะ)`)) { prog.textContent = 'ยกเลิกการนำเข้า'; return; }
+      const newRows = res.rows.map((r) => ({ hawb: r.hawb, packing: r.packing, ctn: r.ctn, owner, plate: '', driverId: '', seal: '', route: '', tid: '', flags: r.flags, orig: r.orig }));
+      // HAWB เข้ามาเติมในรถแผนตามลำดับ: คันที่ k ของตารางจอง ← รถแผนลำดับที่ k (ทะเบียน/คนขับ/เลขซิล/เส้นทางคงเดิม) · รถแผนที่เหลือยังคงรอ HAWB
+      const used = new Set();
+      Booking.groupTrucks(newRows).forEach((g, k) => {
+        const ph = planRows[k];
+        if (!ph) return;
+        g.idx.forEach((i) => Object.assign(newRows[i], { plate: ph.plate || '', driverId: ph.driverId || '', seal: ph.seal || '', route: ph.route || '', tid: ph.tid || '' }));
+        used.add(ph);
+      });
+      const matched = used.size;
+      d.rows = d.rows.filter((r) => r.owner !== owner).concat(newRows, planRows.filter((ph) => !used.has(ph)));
+      bkOwnerFilter = owner;   // แสดงงานคุณที่เพิ่งนำเข้าให้ตรวจ (เปลี่ยนเป็น "ทั้งหมด" ได้ที่ตัวกรอง)
+      if (bkImageUrl) URL.revokeObjectURL(bkImageUrl);
+      bkImageUrl = URL.createObjectURL(file);
+      await bkSave();
+      const bad = res.rows.reduce((n, r) => n + Object.values(r.flags).filter((f) => f !== 'ok').length, 0);
+      prog.textContent = `${owner}: อ่านได้ ${res.rows.length} แถว${matched ? ` · เติมเข้ารถแผน ${matched} คัน` : ''}${bad ? ` · มี ${bad} ช่องที่ต้องตรวจกับภาพ (ไฮไลต์สี)` : ' · ไม่พบช่องน่าสงสัย แต่ยังควรตรวจกับภาพต้นฉบับ'}`;
+      renderBooking();
+      toast(`นำเข้า ${res.rows.length} แถว (${owner})`);
+    } catch (err) {
+      prog.textContent = 'อ่านภาพไม่สำเร็จ: ' + (err && err.message ? err.message : err);
+      toast('อ่านภาพไม่สำเร็จ', true);
+    } finally { drop.classList.remove('busy'); }
+  }
+  $('bk-pick').addEventListener('click', () => $('bk-file').click());
+  $('bk-file').addEventListener('change', (e) => { if (e.target.files[0]) bkImport(e.target.files[0]); e.target.value = ''; });
+  const bkDrop = $('bk-drop');
+  ['dragenter', 'dragover'].forEach((ev) => bkDrop.addEventListener(ev, (e) => { e.preventDefault(); bkDrop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => bkDrop.addEventListener(ev, (e) => { e.preventDefault(); bkDrop.classList.remove('over'); }));
+  bkDrop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) bkImport(f); });
+  document.addEventListener('paste', (e) => {   // Ctrl+V วางภาพ (เฉพาะตอนเปิดแท็บจองรถ)
+    if (!$('view-booking').classList.contains('active')) return;
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+    if (item) { e.preventDefault(); bkImport(item.getAsFile()); }
   });
 
   // ---------- เริ่ม ----------

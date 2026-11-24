@@ -171,3 +171,57 @@ details.skipped summary { cursor: pointer; color: var(--ink-2); }
 #sync-pill { margin-left: 8px; }
 label.check { display: flex; gap: 8px; align-items: center; }
 label.check input { width: auto; }
+
+/* ───────── จองรถ (นำเข้าภาพตารางจองลูกค้า) ───────── */
+.dropzone.busy { opacity: .7; pointer-events: none; }
+.bk-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 16px; margin: 14px 0 10px; }
+.bk-bar label { margin: 0; }
+.bk-wrap { margin-top: 8px; }
+.bk-tbl { border-collapse: collapse; width: auto; min-width: 100%; }
+.bk-tbl th { background: #ffc000; color: #12232b; text-align: center; border: 1px solid #12232b; font-size: 13px; padding: 7px 10px; }
+.bk-tbl td.bk-c { border: 1px solid #b9c0c4; text-align: center; vertical-align: middle; padding: 4px 8px; }
+.bk-tbl tr.bk-first td { border-top: 2px solid #12232b; }
+.bk-tbl td.bk-no { font-weight: 700; font-size: 15px; }
+.bk-tbl td.bk-x { border: 0; border-top: 0; padding: 0 4px; width: 28px; background: transparent; }
+.bk-in { width: 100%; min-width: 0; text-align: center; border: 1px solid transparent; border-radius: 5px; padding: 4px 6px; background: transparent; font-variant-numeric: tabular-nums; }
+.bk-in:hover { border-color: var(--line); background: #fff; }
+.bk-in.bk-num { width: 52px; }
+.bk-in.bk-low { background: #fff4e0; border-color: #e6b35a; }
+.bk-in.bk-bad, input.bk-bad { background: #fdecea; border-color: #d9605a; }
+.bk-in.bk-fixed { background: #e3f0fb; border-color: #6aa6d8; }
+.bk-tbl select { max-width: 150px; }
+.bk-prov { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.bk-sum { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.bk-sum.ok { background: #e8f5e9; color: var(--ok); }
+.bk-sum.part { background: var(--warn-bg); color: var(--warn); }
+.bk-sum.bad { background: var(--err-bg); color: var(--err); }
+.bk-chip-warn { background: var(--warn-bg); border-color: #e6b35a; color: var(--warn); }
+.bk-chip-bad { background: var(--err-bg); border-color: #d9605a; color: var(--err); }
+.bk-del { background: none; border: 0; color: var(--ink-3); cursor: pointer; padding: 2px 5px; border-radius: 5px; }
+.bk-del:hover { background: var(--err-bg); color: var(--err); }
+.bk-img { margin: 8px 0; }
+.bk-img summary { cursor: pointer; font-weight: 600; }
+.bk-img img { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.bk-mgr { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 10px 14px; }
+.bk-mgr summary { cursor: pointer; }
+.bk-mgr-grid { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 24px; margin-top: 12px; align-items: start; }
+@media (max-width: 800px) { .bk-mgr-grid { grid-template-columns: 1fr; } }
+.bk-h { font-size: 13.5px; margin: 0 0 8px; }
+.bk-plates { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.bk-add-row { display: flex; gap: 8px; }
+.bk-dtbl input { width: 100%; }
+.bk-imp { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 10px; }
+.bk-imp label { margin: 0; }
+.bk-imp select.need { border-color: #d9605a; background: #fdecea; }
+.bk-tbl td.bk-own { font-weight: 700; min-width: 80px; background: #fffaf0; }
+.bk-trk { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #e7f1f3; color: var(--brand); }
+.bk-send { margin: 0 0 12px; }
+.bk-send label { margin: 6px 0 0; }
+.bk-send select { max-width: 100%; }
+.bk-combo { width: 150px; max-width: 100%; text-align: center; }
+.bk-seal { display: block; width: 150px; max-width: 100%; margin: 4px auto 0; text-align: center; }
+.bk-sum.plan { background: #eef2f3; color: var(--ink-2); }
+.bk-route { max-width: 190px; font-size: 12.5px; }
+.bk-plan-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; }
+.bk-plan-row label { margin: 0; }
+.bk-plan-row select.need, .bk-plan-row input.need { border-color: #d9605a; background: #fdecea; }
