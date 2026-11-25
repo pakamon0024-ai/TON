@@ -1349,7 +1349,7 @@
             `<td class="bk-c" rowspan="${span}">${routeSelect(t)}</td>`;
         }
         if (k === 0 && ownerSpan.has(t.gi)) body += `<td class="bk-c bk-own" rowspan="${ownerSpan.get(t.gi)}">${esc(ownerLabel(t.owner))}</td>`;
-        body += `<td class="bk-c bk-x"><button class="bk-del" data-bk-del="${ri}" title="ลบแถวนี้">✕</button></td></tr>`;
+        body += `<td class="bk-c bk-x"><button class="bk-ins" data-bk-ins="${ri}" title="แทรกแถวใต้แถวนี้ เพื่อเพิ่มเลข HAWB ในคันนี้">＋</button><button class="bk-del" data-bk-del="${ri}" title="ลบแถวนี้">✕</button></td></tr>`;
       });
     });
 
@@ -1381,7 +1381,7 @@
       <div class="table-wrap bk-wrap"><table class="bk-tbl">
         <thead><tr><th>No.</th><th>วันที่</th><th>PACKING NO.</th><th>HAWB</th><th>Total</th><th>Truck</th><th>Driver</th><th>Tel.</th><th>ID card number</th><th>เส้นทาง</th><th>งานคุณ</th><th></th></tr></thead>
         <tbody>${body}</tbody></table></div>
-      <p class="muted" style="margin-top:6px">จัดคัน: รวม CTN ให้ได้ <b>12 พอดีทุกคัน</b> โดยไม่แบ่ง HAWB (ลำดับเลขอาจสลับ) เศษที่เหลืออยู่คันท้าย · คันที่ใส่ทะเบียน/คนขับ/เส้นทางแล้วจะ <b>ล็อก</b> ไม่ถูกจัดใหม่ (ล้างทั้งสามช่องเพื่อปลดล็อก) · แก้ HAWB/PACKING/CTN ในช่องได้</p>`;
+      <p class="muted" style="margin-top:6px">จัดคัน: รวม CTN ให้ได้ <b>12 พอดีทุกคัน</b> โดยไม่แบ่ง HAWB (ลำดับเลขอาจสลับ) เศษที่เหลืออยู่คันท้าย · คันที่ใส่ทะเบียน/คนขับ/เส้นทางแล้วจะ <b>ล็อก</b> ไม่ถูกจัดใหม่ (ล้างทั้งสามช่องเพื่อปลดล็อก) · กด <b>＋</b> ท้ายแถวเพื่อแทรกช่องเพิ่มเลข HAWB ในคันนั้น · แก้ HAWB/PACKING/CTN ในช่องได้</p>`;
     mgr();
     if (bkSendOpen) renderBkSend();   // ตัวอย่างการส่ง Tracking ที่เปิดอยู่ ต้องคำนวณใหม่ตามตารางล่าสุด
   }
@@ -1502,7 +1502,27 @@
     const b = e.target.closest('button');
     if (!b) return;
     const d = bkDraft();
-    if (b.dataset.bkDel != null) { d.rows.splice(+b.dataset.bkDel, 1); bkSave(); renderBooking(); return; }
+    if (b.dataset.bkIns != null) {   // แทรกแถวว่างใต้แถวที่กด ให้อยู่ "คันเดียวกัน" — ต้องล็อกกลุ่มของคันนี้ ไม่งั้นการจัดคันอัตโนมัติจะย้ายแถวใหม่ไปคันอื่น
+      const i = +b.dataset.bkIns, truck = bkTrucks(d).find((t) => t.idx.includes(i));
+      if (!truck) return;
+      const rows = truck.idx.map((k) => d.rows[k]), src = d.rows[i];
+      const grp = (rows.find((r) => r.grp) || {}).grp || uid('g');
+      rows.forEach((r) => { r.grp = grp; r.plan = false; });   // รถแผนที่ถูกแทรกแถว กลายเป็นคันที่มีหลายแถว (รหัส tid เดิมยังอยู่)
+      d.rows.splice(i + 1, 0, { hawb: '', packing: '', ctn: null, owner: src.owner, plate: src.plate, driverId: src.driverId, seal: src.seal, route: src.route, tid: src.tid, grp, flags: {}, orig: {} });
+      bkSave(); renderBooking();
+      const box = $('bk-body').querySelector(`input[data-bk="hawb"][data-i="${i + 1}"]`);
+      if (box) box.focus();
+      return;
+    }
+    if (b.dataset.bkDel != null) {
+      const gone = d.rows.splice(+b.dataset.bkDel, 1)[0];
+      // คันที่ล็อกไว้เพราะการแทรกแถวเท่านั้น (ยังไม่ใส่ทะเบียน/คนขับ/เส้นทาง): ลบแถวแล้วไม่เหลือแถวว่างที่เติมเอง → ปลดล็อกให้กลับไปจัดอัตโนมัติ
+      if (gone && gone.grp) {
+        const mates = d.rows.filter((r) => r.grp === gone.grp);
+        if (mates.every((r) => !r.plate && !r.driverId && !r.route && r.hawb)) mates.forEach((r) => { r.grp = ''; });
+      }
+      bkSave(); renderBooking(); return;
+    }
     if (b.id === 'bk-add') {
       const owner = bkOwnerFilter || (d.rows.length ? d.rows[d.rows.length - 1].owner : '') || db.bkConfig.lastOwner || '';
       d.rows.push({ hawb: '', packing: '', ctn: null, owner, plate: '', driverId: '', flags: {}, orig: {} }); bkSave(); renderBooking(); return;
@@ -1657,14 +1677,14 @@
       let status;
       if (!t.plate) status = 'noplate';
       else if (!rt) status = 'noroute';
-      else if (!rows.length) status = t.status === 'plan' ? (planTrip ? 'done' : 'okplan') : 'nohawb';
+      else if (!rows.length) status = planTrip ? 'done' : 'okplan';   // ไม่มี HAWB ก็ส่งได้ (GPS ต้องการแค่ทะเบียน + เส้นทาง)
       else status = fresh.length ? 'ok' : 'done';
-      return { gi: t.gi, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status };
+      return { gi: t.gi, idx: t.idx, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status };
     });
   }
   const SEND_LABEL = {
     ok: 'พร้อมส่ง', okplan: 'พร้อมส่ง — GPS เริ่มจับเวลาเข้า-ออกสถานีได้เลย', noplate: 'ยังไม่เลือกทะเบียน — ข้าม',
-    noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', nohawb: 'ไม่มี HAWB — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม'
+    noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม'
   };
   const SEND_READY = (p) => p.status === 'ok' || p.status === 'okplan';
 
@@ -1707,7 +1727,13 @@
       const rt = p.rt;
       const hawbs = p.fresh.filter((r) => !exist.has(r.hawb));   // กันกรณี HAWB ซ้ำข้ามคันในการส่งครั้งเดียวกัน
       if (!hawbs.length && p.status !== 'okplan') continue;
-      // รถแผนมีรหัส tid คงที่ → ส่งซ้ำ/ส่ง HAWB เพิ่มทีหลังแล้วต่อเข้าเที่ยวเดิม ไม่สร้างเที่ยวใหม่
+      // คันที่ยังไม่มี HAWB ให้รหัสคงที่ (tid) เก็บไว้ที่แถวของคัน เพื่อให้ส่งซ้ำไม่สร้างเที่ยวซ้ำ และเติม HAWB ทีหลังเข้าเที่ยวเดิมได้
+      if (!p.rows.length && !p.tid) {
+        p.tid = uid('pt');
+        const d = bkDraft();
+        p.idx.forEach((i) => { d.rows[i].tid = p.tid; });
+      }
+      // รถที่มีรหัส tid คงที่ → ส่งซ้ำ/ส่ง HAWB เพิ่มทีหลังแล้วต่อเข้าเที่ยวเดิม ไม่สร้างเที่ยวใหม่
       const key = p.tid ? `${bkDate}|${p.plate}|p${p.tid}` : `${bkDate}|${p.plate}|b${p.gi + 1}`;
       const items = hawbs.map((r) => ({ hawb: r.hawb, packingNo: r.packing || '', total: r.ctn == null ? '' : String(r.ctn) }));
       const prev = (p.tid && db.trips.find((x) => x.planTid === p.tid)) || db.trips.find((x) => x.key === key);
@@ -1729,7 +1755,7 @@
       hawbs.forEach((r) => exist.set(r.hawb, p));
       addedHawb += hawbs.length;
     }
-    await persist(['trips', 'bkConfig']);
+    await persist(['trips', 'bookings', 'bkConfig']);
     bkSendOpen = false;
     renderBkSend(); renderBooking();
     $('trips-date').value = bkDate;
