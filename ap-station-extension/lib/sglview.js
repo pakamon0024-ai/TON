@@ -107,7 +107,7 @@
         return { cls: 'queued', text: (row.date > today ? 'รอถึงวันงาน' : row.date < today ? 'เลยวันแล้ว ไม่ได้ติดตาม' : 'รอคิว (รถยังวิ่งรอบก่อน)') + warn };
       }
       const label = { waiting_pickup: 'กำลังติดตาม: รอเข้าจุดรับ', at_pickup: 'อยู่จุดรับ', pending_pickup_entry: 'ออกจากจุดรับแล้ว', waiting_delivery: 'กำลังไปส่ง', at_delivery: 'อยู่จุดส่ง', pending_delivery_entry: 'จบรอบ', done: 'จบรอบ' }[trip.status] || statusLabel(trip.status);
-      return { cls: trip.status === 'pending_delivery_entry' || trip.status === 'done' ? 'done' : 'live', text: label + warn };
+      return { cls: trip.status === 'pending_delivery_entry' || trip.status === 'done' ? 'done' : 'live', text: (Sgl.isCarry(row) ? 'ลงเวลาเอง (GPS นับรอบ) · ' : '') + label + warn };
     }
 
     // ---------- แบบฟอร์ม ----------
@@ -198,7 +198,7 @@
       const plan = (r, f) => `<input class="sgl-in sgl-plan" list="sgl-time-list" autocomplete="off" data-sgl="${f}" data-id="${esc(r.id)}" value="${esc(r[f] || '')}" placeholder="เลือก…" title="คลิกเพื่อเลือกเวลา หรือพิมพ์เอง เช่น 8:15 หรือ 9:00-11:00">`;
       const act = (r, a, k) => {
         const x = a[k];
-        return `<input class="sgl-in sgl-time${x.manual ? ' sgl-manual' : x.v ? ' sgl-gps' : ''}" data-sgl-act="${k}" data-id="${esc(r.id)}" value="${esc(x.v)}" title="${x.manual ? `พิมพ์เอง${x.gps ? ' · GPS: ' + esc(x.gps) : ''} (ลบข้อความเพื่อกลับไปใช้ GPS)` : x.v ? 'เวลาจาก GPS' : 'ยังไม่มีเวลา — พิมพ์เองได้ เช่น รอขึ้นงาน'}">`;
+        return `<input class="sgl-in sgl-time${x.manual ? ' sgl-manual' : x.v ? ' sgl-gps' : ''}" data-sgl-act="${k}" data-id="${esc(r.id)}" value="${esc(x.v)}" title="${Sgl.isCarry(r) ? `ขึ้นค้าง: พิมพ์เวลาเอง${x.gps ? ' · GPS เห็น ' + esc(x.gps) + ' (ไม่ลงในแบบฟอร์ม)' : ''}` : x.manual ? `พิมพ์เอง${x.gps ? ' · GPS: ' + esc(x.gps) : ''} (ลบข้อความเพื่อกลับไปใช้ GPS)` : x.v ? 'เวลาจาก GPS' : 'ยังไม่มีเวลา — พิมพ์เองได้ เช่น รอขึ้นงาน'}">`;
       };
       const body = rows.map((r, i) => {
         const t = tripOf(r), a = Sgl.actuals(r, t), st = rowState(r, t), drv = driverOf(r.driverId);
@@ -228,7 +228,7 @@
         <div class="table-wrap"><table class="sgl-tbl"><thead>
           <tr><th rowspan="2">#</th><th rowspan="2">วันที่</th><th rowspan="2">สถานที่รับ</th><th colspan="3">เวลารับ</th><th rowspan="2">สถานที่ส่ง</th><th colspan="3">เวลาส่ง</th><th rowspan="2">Truck type</th><th rowspan="2">Truck No.</th><th rowspan="2">Driver Name</th><th rowspan="2">Tel.</th><th rowspan="2">Remark</th><th rowspan="2">สถานะ GPS</th><th rowspan="2"></th></tr>
           <tr><th>แพลน</th><th>เข้าจริง</th><th>ออกจริง</th><th>แพลน</th><th>เข้าจริง</th><th>ออกจริง</th></tr></thead><tbody>${body}</tbody></table></div>
-        <p class="muted" style="margin-top:6px">1 แถว = รถ 1 คัน 1 รอบ · รถคันเดียวใส่หลายแถวได้ GPS จะลงเวลา<b>ทีละรอบ</b> เรียงตามเวลาแผนรับ ("ขึ้นค้าง" มาก่อน) จบรอบเมื่อรถออกจากจุดส่ง · เวลา<span class="sgl-gps-key">สีเขียว</span> = GPS · <span class="sgl-manual-key">สีฟ้า</span> = พิมพ์เอง</p>` +
+        <p class="muted" style="margin-top:6px">1 แถว = รถ 1 คัน 1 รอบ · รถคันเดียวใส่หลายแถวได้ GPS จะลงเวลา<b>ทีละรอบ</b> เรียงตามเวลาแผนรับ ("ขึ้นค้าง" มาก่อน) จบรอบเมื่อรถออกจากจุดส่ง · แถว <b>ขึ้นค้าง</b> พิมพ์เวลาเอง (GPS ใช้แค่นับว่ารถวิ่งรอบนั้นแล้ว จึงต้องส่งไป Tracking ด้วย) · เวลา<span class="sgl-gps-key">สีเขียว</span> = GPS · <span class="sgl-manual-key">สีฟ้า</span> = พิมพ์เอง · พิมพ์เวลาช่องไหน GPS จะบันทึกต่อจากช่องถัดไป และรอบก่อนหน้านับว่าจบแล้ว (แถวขึ้นค้างนับเมื่อใส่เวลาออกจุดส่ง)</p>` +
         (jobs.length ? `<details class="sgl-jobs"><summary>ชื่องานจากแผน (Remark และชื่องานไม่แสดงในแบบฟอร์มที่ส่งออก)</summary><ul>${jobs.map((r) => `<li><b>${esc(r.from)} → ${esc(r.to)}</b>${' · ' + esc(r.job)}</li>`).join('')}</ul></details>` : '');
     }
 
@@ -389,7 +389,7 @@
         if (!r) return;
         const gps = Sgl.actuals(r, tripOf(r))[k].gps, v = el.value.trim();
         r.manual = { ...(r.manual || {}) };
-        if (!v || v === gps) delete r.manual[k]; else r.manual[k] = v;
+        if (!v || (v === gps && !Sgl.isCarry(r))) delete r.manual[k]; else r.manual[k] = v;
         await saveRows([]); redraw();
         return;
       }

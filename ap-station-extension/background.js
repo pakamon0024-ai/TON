@@ -1,6 +1,6 @@
 // คลิกไอคอนแล้วเปิดหน้าหลักของ Extension (ถ้าเปิดอยู่แล้วให้สลับไปแท็บเดิม)
 // ช่วง 2: ดึง GPS ตามรอบด้วย chrome.alarms แล้วตรวจจับเข้า-ออก polygon ของเที่ยวที่ยังไม่เสร็จ
-importScripts('lib/geo.js', 'lib/store.js', 'lib/detect.js', 'lib/gps.js', 'lib/sync.js', 'lib/ccsync.js');
+importScripts('lib/geo.js', 'lib/store.js', 'lib/detect.js', 'lib/sgl.js', 'lib/gps.js', 'lib/sync.js', 'lib/ccsync.js');
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const ALARM = 'gps-poll';
@@ -98,7 +98,9 @@ async function runCycle(withGps) {
   // Tracking SGL: เปิดติดตามรอบถัดไปของรถแต่ละคัน (คลาวด์รุ่นใหม่ทำเองด้วย ผลเหมือนกัน จึงไม่ชนกัน)
   {
     const q = await Store.load();
-    if (Detect.advanceQueue(q.trips, Detect.thaiDate(Date.now())).length) await Store.save({ trips: q.trips });
+    const typed = Sgl.applyManual(q.sglRows, q.trips).length;   // เวลาที่พิมพ์เอง (รวมที่ซิงก์มาจากเครื่องอื่น)
+    const moved = Detect.advanceQueue(q.trips, Detect.thaiDate(Date.now())).length;
+    if (typed || moved) await Store.save({ trips: q.trips });
   }
 
   // คลาวด์ถือว่าทำงานอยู่ถ้ารายงานล่าสุดสำเร็จและไม่เก่ากว่า 5 นาที

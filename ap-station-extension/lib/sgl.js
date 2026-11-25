@@ -342,17 +342,80 @@
     return day === rowDate ? t : `${t} (${+day.slice(8)}/${+day.slice(5, 7)})`;
   }
   const ACT = [['pickIn', 'pick_in'], ['pickOut', 'pick_out'], ['delIn', 'del_in'], ['delOut', 'del_out']];
-  // ค่าที่พิมพ์เอง (row.manual) ชนะค่า GPS · คืน { pickIn: { v, manual, gps }, ... }
+  // งาน "ขึ้นค้าง" (ของวันก่อนหน้า) ผู้ใช้ลงเวลาเอง · แถวนี้ยังอยู่ในคิว GPS เพราะวันนี้รถยังวิ่งไปส่งจริง
+  // ถ้าตัดออกจากคิว การวิ่งรอบนั้นจะไปลงเป็นเวลาของแถวถัดไป
+  const isCarry = (row) => /ค้าง/.test((row && row.planPick) || '');
+  // ค่าที่พิมพ์เอง (row.manual) ชนะค่า GPS · แถวขึ้นค้างแสดงเฉพาะค่าที่พิมพ์ · คืน { pickIn: { v, manual, gps }, ... }
   function actuals(row, trip) {
+    const carry = isCarry(row);
     const out = {};
     for (const [k, type] of ACT) {
       const ev = trip && (trip.events || []).find((e) => e.type === type);
       const gps = clock(ev && ev.at, row.date);
       const typed = ((row.manual || {})[k] || '').trim();
-      out[k] = { v: typed || gps, manual: !!typed, gps };
+      out[k] = { v: typed || (carry ? '' : gps), manual: !!typed, gps };
     }
     return out;
   }
+  // ---------- เวลาที่พิมพ์เอง → เลื่อนสถานะเที่ยว ให้ GPS บันทึกต่อจากจุดนั้น ----------
+  // "8:41", "8.41" หรือ "16:23 (24/11)" → ISO (เวลาเครื่อง) · ข้อความอื่น เช่น "รอขึ้นงาน" → '' (ไม่มีผลกับคิว)
+  function typedIso(text, rowDate) {
+    const m = String(text || '').trim().match(/^(\d{1,2})[:.](\d{2})\s*(?:น\.?)?\s*(?:\((\d{1,2})\/(\d{1,2})\))?$/);
+    if (!m || +m[1] > 23 || +m[2] > 59 || !/^\d{4}-\d{2}-\d{2}$/.test(rowDate || '')) return '';
+    const [y, mo, d] = rowDate.split('-').map(Number);
+    const t = new Date(y, (m[4] ? +m[4] : mo) - 1, m[3] ? +m[3] : d, +m[1], +m[2]);
+    return t.getTime() > 0 ? t.toISOString() : '';
+  }
+  const RANK = { queued: 0, waiting_pickup: 0, at_pickup: 1, pending_pickup_entry: 2, waiting_delivery: 2, at_delivery: 3, pending_delivery_entry: 4, done: 5 };
+  const STEP = [['pickIn', 'pick_in', 'at_pickup'], ['pickOut', 'pick_out', 'pending_pickup_entry'], ['delIn', 'del_in', 'at_delivery'], ['delOut', 'del_out', 'pending_delivery_entry']];
+  const TYPED = 'manual-sgl';
+
+  // แก้ trips ตรง ๆ · คืนรายการเที่ยวที่เปลี่ยน · สถานะเดินหน้าเท่านั้น (ย้อนกลับใช้ปุ่ม "แก้")
+  // แถวขึ้นค้าง: เวลารับเป็นของวันก่อน จึงนับเฉพาะ "ออกจุดส่ง" ว่าจบรอบแล้ว
+  function applyManual(rows, trips) {
+    const byKey = new Map(trips.map((t) => [t.key, t]));
+    const groups = new Map(), changed = new Set();
+    for (const row of rows) {
+      const trip = byKey.get(tripKey(row.id));
+      if (!trip || !trip.sgl) continue;
+      let target = 0, status = '';
+      const events = (trip.events || []).slice();
+      let touched = false;
+      for (const [field, type, st] of STEP) {
+        const iso = typedIso((row.manual || {})[field], row.date);
+        const i = events.findIndex((e) => e.type === type);
+        if (iso) {
+          if (!isCarry(row) || field === 'delOut') { target = RANK[st]; status = st; }
+          // เติมเวลาลงเที่ยวเฉพาะช่องที่ GPS ยังไม่มี (ใช้คิดเวลารอ/แสดงในหน้าเที่ยวงาน) · ไม่ทับเวลาจาก GPS
+          const stationId = type.startsWith('pick') ? trip.pickupStationId : trip.deliveryStationId;
+          if (i < 0) { events.push({ type, stationId, at: iso, source: TYPED }); touched = true; }
+          else if (events[i].source === TYPED && events[i].at !== iso) { events[i] = { ...events[i], at: iso }; touched = true; }
+        } else if (i >= 0 && events[i].source === TYPED) { events.splice(i, 1); touched = true; }
+      }
+      if (touched) { trip.events = events; changed.add(trip); }
+      const g = plateKey(trip.plate) + '|' + trip.date;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push({ trip, target, status });
+    }
+    const min = (t) => (t.sgl.min == null ? 1e6 : t.sgl.min);
+    for (const list of groups.values()) {
+      list.sort((a, b) => min(a.trip) - min(b.trip) || (a.trip.sgl.pos || 0) - (b.trip.sgl.pos || 0));
+      let last = -1;
+      list.forEach((x, i) => { if (x.target) last = i; });
+      list.forEach((x, i) => {
+        // รอบหลังมีเวลาแล้ว → รอบก่อนหน้าต้องจบไปแล้ว
+        let want = x.status, rank = x.target;
+        if (i < last && rank < 4) { want = 'pending_delivery_entry'; rank = 4; }
+        if (rank > (RANK[x.trip.status] || 0)) {
+          x.trip.status = want;
+          delete x.trip.pending;
+          changed.add(x.trip);
+        }
+      });
+    }
+    return [...changed];
+  }
+
   function fmtPhone(s) {
     const d = String(s || '').replace(/\D/g, '');
     return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : String(s || '');
@@ -384,7 +447,7 @@
 
   const api = {
     findGrid, cellInk, wordSpans, respace, cleanText, parseDate, parseTime, planChoices, planMinutes, mapHeader, parseTable, expand,
-    normPlace, stationFor, placeScore, matchStation, suggestName, formDate, clock, actuals, fmtPhone, tripKey, plateKey, parseDriverLines, sortRows
+    normPlace, stationFor, placeScore, matchStation, suggestName, formDate, clock, isCarry, actuals, typedIso, applyManual, fmtPhone, tripKey, plateKey, parseDriverLines, sortRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Sgl = api;

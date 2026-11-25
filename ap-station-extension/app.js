@@ -1,4 +1,4 @@
-/* global L, XLSX, Geo, TruckParser, Store, CcSync, Booking, BookingExport, Ocr, SglView, Detect */
+/* global L, XLSX, Geo, TruckParser, Store, CcSync, Booking, BookingExport, Ocr, SglView, Detect, Sgl */
 (async function () {
   'use strict';
 
@@ -49,6 +49,8 @@
 
   async function persist(keys) {
     // เที่ยวเปลี่ยน → จัดคิวรอบ Tracking SGL ใหม่ (เปิดรอบถัดไปเมื่อรอบก่อนจบ/ถูกลบ)
+    // เวลาที่พิมพ์เองใน Tracking SGL เลื่อนสถานะเที่ยวก่อน แล้วจึงจัดคิว GPS จะบันทึกต่อจากจุดนั้น
+    if (keys.includes('sglRows') && Sgl.applyManual(db.sglRows, db.trips).length && !keys.includes('trips')) keys = [...keys, 'trips'];
     if (keys.includes('trips')) Detect.advanceQueue(db.trips, Detect.thaiDate(Date.now()));
     const patch = {};
     for (const k of keys) patch[k] = db[k];
@@ -1841,6 +1843,9 @@
     db: () => db, persist, toast, uid, esc, thDate, todayStr, showTab, openEdit, statusLabel,
     CLEAR: BK_CLEAR, gpsPlates: bkGpsPlates, resolve: bkResolve
   });
+
+  // เวลาที่พิมพ์ไว้ก่อนหน้า (หรือซิงก์มาจากเครื่องอื่น) ต้องมีผลกับคิวด้วย
+  if (Sgl.applyManual(db.sglRows, db.trips).length) await persist(['trips']);
 
   // ---------- เริ่ม ----------
   try {
