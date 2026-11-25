@@ -2,7 +2,7 @@
 // ขั้นตอน: ขยายภาพ ~2.5 เท่า → ลบเส้นตาราง (ImgPrep) → Tesseract อ่านทั้งตาราง → Booking.parseLines แยกช่อง HAWB#/CTN/PACKING NO.
 //          → ช่องที่ไม่มั่นใจ ครอบตัดทีละช่อง (เว้นขอบขาว) อ่านซ้ำเฉพาะตัวเลข → Booking.finalize (แก้ตามลำดับเลข + ติดธงเตือน)
 // ต้องโหลด vendor/tesseract/tesseract.min.js, lib/imgprep.js, lib/booking.js ก่อน
-/* global Tesseract, ImgPrep, Booking */
+/* global Tesseract, ImgPrep, Booking, Sgl */
 (function (root) {
   const TARGET_W = 2600;      // ความกว้างภาพที่ OCR (ผลทดสอบ: ~2.5 เท่าของตารางตัวอย่างแม่นที่สุด)
   const MAX_PIXELS = 14e6;    // กันภาพใหญ่เกินจนเครื่องค้าง
@@ -104,11 +104,140 @@
     return { rows, hasHeader: parsed.hasHeader, refined: targets.length };
   }
 
-  async function terminate() {
-    if (!workerPromise) return;
-    try { (await workerPromise).terminate(); } catch (e) { /* ไม่สำคัญ */ }
-    workerPromise = null;
+  // ---------- อ่านตารางทีละช่องตามเส้นตาราง (แผน Tracking SGL: ภาษาไทย + ช่องหลายบรรทัด) ----------
+  let thaiPromise = null;
+  function getThaiWorker() {
+    if (!thaiPromise) {
+      if (typeof Tesseract === 'undefined') return Promise.reject(new Error('โหลดตัวอ่านภาพ (Tesseract) ไม่สำเร็จ — ตรวจโฟลเดอร์ vendor/tesseract'));
+      thaiPromise = Tesseract.createWorker(['tha', 'eng'], 1, {
+        workerPath: url('vendor/tesseract/worker.min.js'), corePath: url('vendor/tesseract'), langPath: url('vendor/tesseract/lang'),
+        gzip: true, workerBlobURL: false, cacheMethod: 'none',
+        logger: (m) => { if (/loading|initializ/.test(m.status || '')) onStatus('กำลังโหลดตัวอ่านภาษาไทย (ครั้งแรกอาจใช้เวลาสักครู่)…'); }
+      }).catch((e) => { thaiPromise = null; throw e; });
+    }
+    return thaiPromise;
   }
 
-  root.Ocr = { recognizeFile, terminate, prepareCanvas };   // prepareCanvas เปิดไว้สำหรับทดสอบ/ดีบัก
+  // คืน { table: [[ข้อความของช่อง]] } · แถวแรกของตาราง = หัวตาราง
+  async function recognizeGrid(file, statusCb) {
+    onStatus = statusCb || (() => {});
+    onStatus('กำลังเตรียมภาพ…');
+    const bmp = await createImageBitmap(file);
+    let scale = Math.min(4, Math.max(1, TARGET_W / bmp.width));
+    if (bmp.width * scale * bmp.height * scale > MAX_PIXELS) scale = Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height));
+    const W = Math.round(bmp.width * scale), H = Math.round(bmp.height * scale);
+    // หาเส้นตารางจากภาพขนาดจริง (ภาพขยายแล้วเส้นบาง ๆ จะจางจนหาไม่เจอ) แล้วคูณพิกัดตามสเกล
+    const small = newCanvas(bmp.width, bmp.height), sctx = small.getContext('2d', { willReadFrequently: true });
+    sctx.fillStyle = '#fff'; sctx.fillRect(0, 0, small.width, small.height); sctx.drawImage(bmp, 0, 0);
+    const sGray = ImgPrep.toGray(sctx.getImageData(0, 0, small.width, small.height).data, small.width, small.height);
+    const grid = Sgl.findGrid(sGray, small.width, small.height, { minCellW: Math.round(24 / scale) + 6, minCellH: Math.round(18 / scale) + 5 });
+    const cv = newCanvas(W, H), ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, 0, 0, W, H);
+    if (bmp.close) bmp.close();
+    if (grid.cols.length < 4 || grid.rows.length < 2) throw new Error('หาเส้นตารางในภาพไม่เจอ — แคปภาพให้เห็นเส้นตารางครบทุกช่อง (รวมกรอบนอก)');
+    const gray = ImgPrep.toGray(ctx.getImageData(0, 0, W, H).data, W, H);
+
+    const thai = await getThaiWorker();
+    const eng = await getWorker();
+    const cellCanvas = (r, c) => {
+      const [y0, y1] = grid.rows[r], [x0, x1] = grid.cols[c];
+      const ink = Sgl.cellInk(gray, W, { x0: Math.round(x0 * scale), x1: Math.round(x1 * scale), y0: Math.round(y0 * scale), y1: Math.round(y1 * scale) }, { inset: Math.ceil(scale) + 2 });
+      if (!ink) return null;
+      const tmp = newCanvas(ink.w + MARGIN * 2, ink.h + MARGIN * 2), t = tmp.getContext('2d');
+      t.fillStyle = '#fff'; t.fillRect(0, 0, tmp.width, tmp.height);
+      const im = t.createImageData(ink.w, ink.h);
+      for (let p = 0; p < ink.w * ink.h; p++) { im.data[p * 4] = im.data[p * 4 + 1] = im.data[p * 4 + 2] = ink.data[p]; im.data[p * 4 + 3] = 255; }
+      t.putImageData(im, MARGIN, MARGIN);
+      tmp.ink = ink;
+      return tmp;
+    };
+    const params = new Map();
+    const read = async (worker, canvas, psm, wl) => {
+      const key = psm + '|' + wl;
+      if (params.get(worker) !== key) { await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: wl, preserve_interword_spaces: '1' }); params.set(worker, key); }
+      return (await worker.recognize(canvas)).data.text.trim();
+    };
+
+    // ช่องข้อความ: อ่านหลายขนาดแล้วเลือกผลที่มั่นใจที่สุด (ผลทดสอบ: ขนาดเดียวเคยอ่าน NTN เป็น "ผาม" แต่ขนาดอื่นอ่านถูก)
+    const SCALES = [0.6, 1, 1.4];
+    const readBest = async (canvas, psm) => {
+      const results = [];
+      for (const f of SCALES) {
+        const iw = canvas.width - MARGIN * 2, ih = canvas.height - MARGIN * 2;
+        const c2 = newCanvas(Math.round(iw * f) + MARGIN * 2, Math.round(ih * f) + MARGIN * 2), g = c2.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c2.width, c2.height); g.imageSmoothingQuality = 'high';
+        g.drawImage(canvas, MARGIN, MARGIN, iw, ih, MARGIN, MARGIN, Math.round(iw * f), Math.round(ih * f));
+        const key = psm + '|';
+        if (params.get(thai) !== key) { await thai.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: '', preserve_interword_spaces: '1' }); params.set(thai, key); }
+        const d = (await thai.recognize(c2)).data;
+        results.push({ text: d.text.trim(), conf: d.confidence });
+        if (d.confidence >= 94) break;
+      }
+      const best = results.reduce((a, b) => (b.conf > a.conf ? b : a));
+      // ผลที่ตัวอักษรเหมือนกันแต่เว้นวรรคถูกกว่า (เช่น "SGLLCB" กับ "SGL LCB") → ใช้แบบมีเว้นวรรค
+      const flat = (x) => x.replace(/\s/g, '');
+      const spaced = results.filter((r) => flat(r.text) === flat(best.text)).sort((a, b) => b.text.split(' ').length - a.text.split(' ').length)[0];
+      return { text: spaced.text, conf: best.conf };
+    };
+    // ภาพมีช่องว่างระหว่างคำมากกว่าข้อความที่อ่านได้ (เช่น "SGL LCB" อ่านเป็น "SGLLCB") → อ่านทีละคำแล้วเว้นวรรคให้
+    // ใช้ผลใหม่เฉพาะเมื่อตัวอักษรตรงกับที่อ่านทั้งช่องทุกตัว จึงเปลี่ยนได้แค่การเว้นวรรค
+    const restoreSpaces = async (canvas, text) => {
+      const spans = Sgl.wordSpans(canvas.ink);
+      if (spans.length < 2 || spans.length > 6 || text.includes('\n') || spans.length <= text.split(/\s+/).length) return text;
+      const parts = [];
+      for (const [a, b] of spans) {
+        const part = newCanvas(b - a + MARGIN * 2, canvas.height), g = part.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, part.width, part.height);
+        g.drawImage(canvas, MARGIN + a, 0, b - a, canvas.height, MARGIN, 0, b - a, canvas.height);
+        parts.push((await readBest(part, '7')).text.trim());
+      }
+      const joined = parts.join(' '), flat = (x) => x.replace(/\s/g, '');
+      return flat(joined) === flat(text) ? joined : text;
+    };
+
+    const table = [], confs = [];
+    let col = {};
+    const total = grid.rows.length * grid.cols.length;
+    let n = 0;
+    // คอลัมน์ตัวเลข/อังกฤษ: อ่านด้วยตัวอ่านอังกฤษจำกัดตัวอักษร (แม่นกว่า) ถ้าได้ค่าที่ใช้ไม่ได้ค่อยอ่านแบบไทย (เช่น "ขึ้นค้าง")
+    const LATIN = { date: ['0123456789/', Sgl.parseDate], planPick: ['0123456789:.', Sgl.parseTime], planDel: ['0123456789:.', Sgl.parseTime], total: ['0123456789', (x) => /^\d{1,2}$/.test(x)], type: ['0123456789WwHhLlTt', (x) => /^\d{1,2}\s*[WwHhLlTt]+$/.test(x)] };
+    for (let r = 0; r < grid.rows.length; r++) {
+      const cells = [], cellConf = [];
+      for (let c = 0; c < grid.cols.length; c++) {
+        onStatus(`กำลังอ่านช่อง ${++n}/${total}…`);
+        const canvas = cellCanvas(r, c);
+        if (!canvas) { cells.push(''); cellConf.push(100); continue; }
+        const key = Object.keys(col).find((k) => col[k] === c);
+        const oneLine = canvas.ink.h < 65 * Math.max(1, scale / 2.4);   // ความสูงตัวอักษรจริง ไม่รวมขอบขาว (สองบรรทัดสูงราว 85 ขึ้นไป)
+        let text = '', conf = 100;
+        if (LATIN[key]) {
+          text = await read(eng, canvas, '7', LATIN[key][0]);
+          if (!LATIN[key][1](text)) {
+            const alt = await read(thai, canvas, oneLine ? '7' : '6', '');
+            if (LATIN[key][1](alt) || /[฀-๿]{2}/.test(alt)) text = alt;
+          }
+        } else {
+          ({ text, conf } = await readBest(canvas, oneLine ? '7' : '6'));
+          if (oneLine && (key === 'from' || key === 'to')) text = await restoreSpaces(canvas, text);
+        }
+        cells.push(text); cellConf.push(Math.round(conf));
+      }
+      table.push(cells); confs.push(cellConf);
+      if (!Object.keys(col).length) { const m = Sgl.mapHeader(cells); if (m.found) col = m.col; }
+    }
+    await eng.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+    return { table, confs, grid: { cols: grid.cols.length, rows: grid.rows.length } };
+  }
+
+  async function terminate() {
+    for (const p of [workerPromise, thaiPromise]) {
+      if (!p) continue;
+      try { (await p).terminate(); } catch (e) { /* ไม่สำคัญ */ }
+    }
+    workerPromise = thaiPromise = null;
+  }
+
+  root.Ocr = { recognizeFile, recognizeGrid, terminate, prepareCanvas };   // prepareCanvas เปิดไว้สำหรับทดสอบ/ดีบัก
 })(this);

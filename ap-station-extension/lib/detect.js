@@ -26,7 +26,7 @@
       case 'waiting_pickup':
         if (pickup && at(pickup)) return { status: 'at_pickup', type: 'pick_in', stationId: pickup.id };
         // พลาดจุดรับ: รถเข้าจุดส่งก่อน (ต้องเห็นรถอยู่นอกจุดส่งมาก่อน ไม่ใช่จอดค้างจากเที่ยวก่อน) → จับจุดส่งต่อเลย จุดรับเป็น "ไม่ทราบเวลา"
-        if (delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !Geo.pointInPolygon(prev.lat, prev.lng, delivery.polygon || [])))) {
+        if (!trip.noSkip && delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !Geo.pointInPolygon(prev.lat, prev.lng, delivery.polygon || [])))) {
           return { status: 'at_delivery', type: 'del_in', stationId: delivery.id };
         }
         return null;
@@ -100,6 +100,46 @@
     return observe(trip, pickup, delivery, { lat: pos.lat, lng: pos.lng, time: pos.time }, prev) || last;
   }
 
+  // ---------- คิวรอบ (Tracking SGL) ----------
+  // รถคันเดียววิ่งหลายรอบต่อวันบนเส้นทางเดิม ถ้าติดตามพร้อมกันทุกรอบ การเข้าสถานีครั้งเดียวจะลงเวลาซ้ำทุกรอบ
+  // จึงเปิดติดตามทีละรอบต่อทะเบียน: รอบที่ยังไม่ถึงคิว = สถานะ 'queued' (candidate() ไม่รู้จัก จึงไม่มีเหตุการณ์ใด ๆ)
+  // "จบรอบ" = ออกจุดส่งแล้ว (pending_delivery_entry / done) แล้วเปิดรอบถัดไปของวันนี้ตามเวลาแผน
+  const RUNNING = ['at_pickup', 'pending_pickup_entry', 'waiting_delivery', 'at_delivery'];
+  const queueMin = (t) => (t.sgl.min == null ? 1e6 : t.sgl.min);
+  const queueOrder = (a, b) => queueMin(a) - queueMin(b) || (a.sgl.pos || 0) - (b.sgl.pos || 0) || (a.key < b.key ? -1 : 1);
+  // วันที่ตามเวลาไทย (เซิร์ฟเวอร์บนคลาวด์เป็น UTC)
+  const thaiDate = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+
+  // แก้ trips ตรง ๆ · คืนรายการเที่ยวที่สถานะเปลี่ยน
+  function advanceQueue(trips, today) {
+    const byPlate = new Map();
+    for (const t of trips) {
+      if (!t || !t.sgl || t._deleted) continue;
+      const k = normPlate(t.plate);
+      if (!byPlate.has(k)) byPlate.set(k, []);
+      byPlate.get(k).push(t);
+    }
+    const changed = [];
+    for (const list of byPlate.values()) {
+      // มีรอบที่กำลังวิ่งอยู่ (รวมงานค้างข้ามคืนของเมื่อวาน) → รอบอื่นต้องรอ
+      const running = list.some((t) => RUNNING.includes(t.status) && t.date >= shiftDay(today, -1));
+      const next = running ? null : list.filter((t) => t.date === today && (t.status === 'queued' || t.status === 'waiting_pickup')).sort(queueOrder)[0];
+      for (const t of list) {
+        const want = t === next ? 'waiting_pickup' : (t.status === 'waiting_pickup' ? 'queued' : t.status);
+        if (want === t.status) continue;
+        t.status = want;
+        delete t.pending; delete t.lastGpsAt; delete t.lastPos;   // เริ่มนับใหม่ ไม่ใช้ตำแหน่งเก่าจากตอนรอคิว
+        if (t === next) {
+          // เคยส่งที่เดียวกันมาแล้ววันนี้ → ห้ามใช้ทางลัด "พลาดจุดรับ เข้าจุดส่งเลย" เพราะรถที่ยังวนอยู่หน้าจุดส่งจะถูกนับเป็นรอบใหม่
+          t.noSkip = list.some((o) => o !== t && o.date === t.date && o.deliveryStationId === t.deliveryStationId && ['pending_delivery_entry', 'done'].includes(o.status));
+        }
+        changed.push(t);
+      }
+    }
+    return changed;
+  }
+  const shiftDay = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
   const ROAD_FACTOR = 1.3;      // ถนนจริงยาวกว่าเส้นตรงโดยประมาณ
   const MOVING_KMH = 20;        // เร็วกว่านี้ถือว่ากำลังวิ่ง ใช้ความเร็วจริงจาก GPS
   const STALE_MIN = 10;         // พิกัดเก่ากว่านี้ถือว่าไม่สด
@@ -131,7 +171,7 @@
     };
   }
 
-  const api = { eta, targetStation, applyPosition, plateMatches, normPlate, CONFIRM };
+  const api = { advanceQueue, queueOrder, thaiDate, eta, targetStation, applyPosition, plateMatches, normPlate, CONFIRM };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
   else root.Detect = api;
 })(this);

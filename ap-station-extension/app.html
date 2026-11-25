@@ -21,6 +21,7 @@
       <button data-tab="trips" class="active">เที่ยวงาน</button>
       <button data-tab="cc">ส่งเว็บลูกค้า</button>
       <button data-tab="booking">จองรถ</button>
+      <button data-tab="sgl">Tracking SGL</button>
       <button data-tab="import">นำเข้าไฟล์</button>
       <button data-tab="stations">สถานี</button>
       <button data-tab="routes">เส้นทาง</button>
@@ -122,6 +123,22 @@
       </details>
     </section>
 
+    <!-- Tracking SGL: แผนของลูกค้า SGL → เวลาเข้า-ออกจาก GPS → แบบฟอร์มรายงาน -->
+    <section id="view-sgl" class="view">
+      <div class="notice info" style="margin-bottom:12px">
+        นำเข้าภาพแผนจอง SGL → ตรวจข้อมูล → ใส่ทะเบียน/คนขับ → <b>ส่งไป Tracking</b> แล้วเวลาเข้า–ออกจาก GPS จะลงในแบบฟอร์มให้เอง · อ่านภาพในเครื่องนี้ ไม่ส่งภาพออกอินเทอร์เน็ต
+      </div>
+      <div class="dropzone" id="sgl-drop">
+        <input type="file" id="sgl-file" accept="image/*" hidden>
+        <div class="dz-icon">🖼</div>
+        <div class="dz-title">ลากภาพแผน SGL มาวาง · กด Ctrl+V วางภาพ · หรือ <button class="linklike" id="sgl-pick">เลือกไฟล์ภาพ</button></div>
+        <div class="dz-sub" id="sgl-progress">แคปให้เห็นหัวตาราง (Start Date, From place, To Place, Total) และเส้นตารางครบทุกช่อง</div>
+      </div>
+      <div id="sgl-preview"></div>
+      <div id="sgl-send-box"></div>
+      <div id="sgl-body"></div>
+    </section>
+
     <!-- นำเข้าไฟล์ -->
     <section id="view-import" class="view">
       <div class="dropzone" id="dropzone">
@@ -159,9 +176,7 @@
           <details class="add-station">
             <summary>เพิ่มสถานีใหม่</summary>
             <label>ชื่อสถานี <input id="new-station-name" placeholder="เช่น คลังสินค้า ABC"></label>
-            <label>ประเภท
-              <select id="new-station-type"><option value="pickup">จุดรับ</option><option value="delivery">จุดส่ง</option></select>
-            </label>
+            <p class="muted" style="margin:4px 0">สถานีใช้เป็นได้ทั้งจุดรับและจุดส่ง สร้างครั้งเดียวพอ</p>
             <button class="btn" id="new-station-add">เพิ่ม</button>
           </details>
         </aside>
@@ -289,6 +304,9 @@
   <script src="lib/bookingexport.js"></script>
   <script src="lib/bookingimage.js"></script>
   <script src="lib/ocr.js"></script>
+  <script src="lib/sgl.js"></script>
+  <script src="lib/sglexport.js"></script>
+  <script src="lib/sglview.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

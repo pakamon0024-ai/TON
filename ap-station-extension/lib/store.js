@@ -36,7 +36,9 @@
     province: 'ฉะเชิงเทรา', plates: [], title: 'งานสนามบิน-DHL',
     owners: ['คุณเมย์', 'คุณพลอย', 'คุณไอซ์', 'คุณนุ่น', 'คุณตูน', 'คุณอิง', 'คุณนา', 'คุณมิ้น'],
     // ใบแจ้งรถเข้า (ส่งออก Excel): ค่าคงที่ของทุกคัน
-    truckType: '6W', company: 'Expeditors | Thailand', role: 'Driver'
+    truckType: '6W', company: 'Expeditors | Thailand', role: 'Driver',
+    // Tracking SGL: หัวรายงาน + คำที่ผู้ใช้เคยแก้หลังอ่านภาพ (ครั้งหน้าแก้ให้เอง)
+    sglTitle: 'กำหนดความเร็วในพื้นที่ลูกค้า ไม่เกิน 10 กม./ชม.', sglFix: {}
   };
 
   async function getRaw(keys) {
@@ -54,7 +56,7 @@
   }
 
   async function load() {
-    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus', 'bookings', 'bkDrivers', 'bkConfig']);
+    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus', 'bookings', 'bkDrivers', 'bkConfig', 'sglRows']);
     if (!d.seeded) {
       d.stations = FIXED_STATIONS.slice();
       d.routes = DEFAULT_ROUTES.slice();
@@ -78,6 +80,7 @@
     d.bookings = d.bookings || {};          // { 'yyyy-mm-dd': { title, owner, rows: [{ hawb, packing, ctn, plate, driverId, flags, orig }] } }
     d.bkDrivers = d.bkDrivers || [];        // [{ id, name, phone, idCard }]
     d.bkConfig = { ...DEFAULT_BK_CONFIG, ...(d.bkConfig || {}) };
+    d.sglRows = d.sglRows || [];            // Tracking SGL: 1 แถว = รถ 1 คัน 1 รอบ (ซิงก์ให้ทั้งทีม)
     d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
     if (!d.settings.syncUrl) d.settings.syncUrl = DEFAULT_SETTINGS.syncUrl;   // ค่าที่เคยบันทึกเป็นว่างไว้ → ใช้ URL ที่ฝังไว้
     await restoreConnection(d.settings);

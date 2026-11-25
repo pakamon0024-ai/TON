@@ -1,4 +1,4 @@
-/* global L, XLSX, Geo, TruckParser, Store, CcSync, Booking, BookingExport, Ocr */
+/* global L, XLSX, Geo, TruckParser, Store, CcSync, Booking, BookingExport, Ocr, SglView, Detect */
 (async function () {
   'use strict';
 
@@ -10,7 +10,8 @@
     waiting_delivery: 'รอส่งงาน',
     at_delivery: 'รอลงงาน',
     pending_delivery_entry: 'รอบันทึกเว็บลูกค้า',
-    done: 'บันทึกเว็บลูกค้าแล้ว'
+    done: 'บันทึกเว็บลูกค้าแล้ว',
+    queued: 'รอคิวรอบก่อน'          // Tracking SGL: รอบที่ยังไม่ถึงคิว GPS ยังไม่ลงเวลา
   };
   // ตัวเลือกในหน้าแก้ไข ต้องแยกให้ชัดเพราะป้ายซ้ำกันได้
   const EDIT_STATUS = {
@@ -20,7 +21,8 @@
     waiting_delivery: STATUS.waiting_delivery,
     at_delivery: 'รอลงงาน (อยู่ในจุดส่ง)',
     pending_delivery_entry: STATUS.pending_delivery_entry,
-    done: STATUS.done
+    done: STATUS.done,
+    queued: STATUS.queued + ' (Tracking SGL)'
   };
   const statusLabel = (s) => STATUS[s] || s;
 
@@ -46,6 +48,8 @@
   }
 
   async function persist(keys) {
+    // เที่ยวเปลี่ยน → จัดคิวรอบ Tracking SGL ใหม่ (เปิดรอบถัดไปเมื่อรอบก่อนจบ/ถูกลบ)
+    if (keys.includes('trips')) Detect.advanceQueue(db.trips, Detect.thaiDate(Date.now()));
     const patch = {};
     for (const k of keys) patch[k] = db[k];
     await Store.save(patch);
@@ -53,7 +57,7 @@
   }
 
   // แก้ข้อมูลที่แชร์ → ให้ background ซิงก์ (รวมการแก้ถี่ ๆ เป็นรอบเดียว)
-  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers', 'bookings'];
+  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers', 'bookings', 'sglRows'];
   let syncTimer = null;
   function kickSync() {
     if (!(db.settings.syncUrl && db.settings.syncKey) || typeof chrome === 'undefined' || !chrome.runtime) return;
@@ -61,8 +65,9 @@
     syncTimer = setTimeout(() => { chrome.runtime.sendMessage({ type: 'sync-now' }).catch(() => {}); }, 800);
   }
 
-  function stationOptions(selectedId, type) {
-    const list = db.stations.filter((s) => !type || s.type === type);
+  // สถานีทุกแห่งเป็นได้ทั้งจุดรับและจุดส่ง (บทบาทกำหนดที่เส้นทาง/เที่ยว) · ค่า type ในข้อมูลเก่าไม่ถูกใช้แล้ว
+  function stationOptions(selectedId) {
+    const list = db.stations;
     return '<option value="">— เลือก —</option>' + list.map((s) =>
       `<option value="${esc(s.id)}"${s.id === selectedId ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
   }
@@ -79,6 +84,7 @@
     if (name === 'routes') renderRoutes();
     if (name === 'settings') renderSettings();
     if (name === 'booking') renderBooking();
+    if (name === 'sgl') sgl.render();
     try { localStorage.setItem('ap.lastTab', name); } catch (e) { /* ไม่สำคัญ */ }
   }
 
@@ -169,6 +175,7 @@
     await persist(['trips']);
     $('edit-dlg').close();
     renderTrips();
+    if ($('view-sgl').classList.contains('active')) sgl.render();
     toast('บันทึกแล้ว');
   });
 
@@ -205,6 +212,7 @@
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
+      if (ch.sglRows) db.sglRows = ch.sglRows.newValue || [];
       if (ch.trips) { db.trips = ch.trips.newValue || []; if ($('view-trips').classList.contains('active')) renderTrips(); }
       if (ch.gpsStatus) { db.gpsStatus = ch.gpsStatus.newValue; renderGpsPill(); }
       if (ch.syncStatus) { db.syncStatus = ch.syncStatus.newValue; renderGpsPill(); }
@@ -227,6 +235,7 @@
         if ($('view-trips').classList.contains('active')) renderTrips();
       }
       if (ch.routes) { db.routes = ch.routes.newValue || []; if ($('view-routes').classList.contains('active')) renderRoutes(); }
+      if (ch.sglRows || ch.trips || ch.stations || ch.bkDrivers || ch.syncMeta) sgl.refresh();
     });
   }
   $('poll-now').addEventListener('click', async () => {
@@ -463,8 +472,8 @@
         ${r.unknownRoutes.map((txt, i) => {
           const d = st.routeDraft[txt] || {};
           return `<div class="route-map"><span>${esc(txt || '(ว่าง)')}</span>
-            <select data-rt="${i}" data-k="pickup">${stationOptions(d.pickup, 'pickup')}</select>
-            <select data-rt="${i}" data-k="delivery">${stationOptions(d.delivery, 'delivery')}</select></div>`;
+            <select data-rt="${i}" data-k="pickup">${stationOptions(d.pickup)}</select>
+            <select data-rt="${i}" data-k="delivery">${stationOptions(d.delivery)}</select></div>`;
         }).join('')}</div>`;
     }
     if (r.duplicates.length) {
@@ -574,7 +583,7 @@
   let map, layerGroup, drawLayer, testMarker;
   let selectedStationId = null;
   let drawing = null; // { stationId, points: [[lat,lng]] }
-  const COLORS = { pickup: '#0f8a7e', delivery: '#e86f2d' };
+  const STATION_COLOR = '#0f8a7e';
 
   function initMap() {
     map = L.map('map', { zoomControl: true }).setView([13.55, 100.95], 10);
@@ -605,7 +614,7 @@
     for (const s of db.stations) {
       if (!s.polygon || (drawing && drawing.stationId === s.id)) continue;
       const poly = L.polygon(s.polygon, {
-        color: COLORS[s.type], weight: s.id === selectedStationId ? 4 : 2, fillOpacity: 0.18
+        color: STATION_COLOR, weight: s.id === selectedStationId ? 4 : 2, fillOpacity: 0.18
       }).bindTooltip(s.name, { permanent: true, direction: 'center', className: '' });
       poly.on('click', () => { if (!drawing) selectStation(s.id); });
       layerGroup.addLayer(poly);
@@ -620,9 +629,9 @@
       const has = s.polygon && s.polygon.length >= 3;
       const area = has ? Math.round(Geo.areaSqm(s.polygon)).toLocaleString('th-TH') + ' ตร.ม.' : '';
       return `<div class="station-item${s.id === selectedStationId ? ' sel' : ''}" data-id="${esc(s.id)}">
-        <div class="row1"><span class="dot ${esc(s.type)}"></span><span class="name">${esc(s.name)}</span>
+        <div class="row1"><span class="dot pickup"></span><span class="name">${esc(s.name)}</span>
           ${has ? '<span class="tag ok">วาดแล้ว</span>' : '<span class="tag miss">ยังไม่ได้วาด</span>'}</div>
-        <div class="meta">${s.type === 'pickup' ? 'จุดรับ' : 'จุดส่ง'}${s.fixed ? ' · สถานีหลัก' : ''}${has ? ` · ${s.polygon.length} มุม · ${area}` : ''}</div>
+        <div class="meta">${[s.fixed ? 'สถานีหลัก' : '', has ? `${s.polygon.length} มุม · ${area}` : ''].filter(Boolean).join(' · ')}</div>
         <div class="actions">
           <button class="btn small" data-draw="${esc(s.id)}">${has ? 'แก้ polygon' : 'วาด polygon'}</button>
           ${has ? `<button class="btn small" data-zoom="${esc(s.id)}">ดูบนแผนที่</button>` : ''}
@@ -666,7 +675,7 @@
     const s = stationById(drawing.stationId);
     const pts = drawing.points;
     if (pts.length >= 2) {
-      drawLayer.addLayer(L.polygon(pts, { color: COLORS[s.type], weight: 3, dashArray: '6 4', fillOpacity: 0.15, interactive: false }));
+      drawLayer.addLayer(L.polygon(pts, { color: STATION_COLOR, weight: 3, dashArray: '6 4', fillOpacity: 0.15, interactive: false }));
     }
     pts.forEach((p, i) => {
       const m = L.marker(p, {
@@ -712,7 +721,7 @@
     const name = $('new-station-name').value.trim();
     if (!name) return toast('ใส่ชื่อสถานีก่อน', true);
     if (db.stations.some((s) => s.name === name)) return toast('มีชื่อสถานีนี้แล้ว', true);
-    const st = { id: uid('st'), name, type: $('new-station-type').value, fixed: false, polygon: null };
+    const st = { id: uid('st'), name, type: 'both', fixed: false, polygon: null };
     db.stations.push(st);
     await persist(['stations']);
     $('new-station-name').value = '';
@@ -755,8 +764,8 @@
       ${db.routes.map((r) => `<tr data-id="${esc(r.id)}">
         <td><input data-f="pattern" value="${esc(r.pattern)}"></td>
         <td><select data-f="match"><option value="prefix"${r.match !== 'exact' ? ' selected' : ''}>ขึ้นต้นด้วย</option><option value="exact"${r.match === 'exact' ? ' selected' : ''}>ตรงทั้งหมด</option></select></td>
-        <td><select data-f="pickupStationId">${stationOptions(r.pickupStationId, 'pickup')}</select></td>
-        <td><select data-f="deliveryStationId">${stationOptions(r.deliveryStationId, 'delivery')}</select></td>
+        <td><select data-f="pickupStationId">${stationOptions(r.pickupStationId)}</select></td>
+        <td><select data-f="deliveryStationId">${stationOptions(r.deliveryStationId)}</select></td>
         <td><button class="btn small ghost danger" data-del>ลบ</button></td></tr>`).join('')}
       </tbody></table></div>`;
     body.querySelectorAll('tr[data-id]').forEach((tr) => {
@@ -1824,6 +1833,12 @@
     if (!$('view-booking').classList.contains('active')) return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
     if (item) { e.preventDefault(); bkImport(item.getAsFile()); }
+  });
+
+  // ---------- Tracking SGL (หน้าจออยู่ใน lib/sglview.js) ----------
+  const sgl = SglView.init({
+    db: () => db, persist, toast, uid, esc, thDate, todayStr, showTab, openEdit, statusLabel,
+    CLEAR: BK_CLEAR, plateChoices: bkPlateChoices, driverChoices: bkDriverChoices, resolve: bkResolve
   });
 
   // ---------- เริ่ม ----------

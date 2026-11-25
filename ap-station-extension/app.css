@@ -252,3 +252,41 @@ label.check input { width: auto; }
 .bk-tbl td.bk-x { width: auto; white-space: nowrap; }
 .bk-ins { background: none; border: 0; color: var(--brand-2); font-weight: 700; cursor: pointer; padding: 2px 5px; border-radius: 5px; }
 .bk-ins:hover { background: #e7f1f3; }
+
+/* ---------- Tracking SGL ---------- */
+.sgl-tbl { border-collapse: collapse; width: auto; font-size: 13px; }
+.sgl-tbl th { background: #92d050; color: #12232b; text-align: center; border: 1px solid #54702f; padding: 5px 6px; font-size: 12.5px; white-space: nowrap; }
+.sgl-tbl td { border: 1px solid #c3ccc0; padding: 2px 3px; text-align: center; vertical-align: middle; }
+.sgl-tbl td.sgl-place { background: #e2f0d9; }
+.sgl-in { border: 1px solid transparent; border-radius: 5px; padding: 4px; background: transparent; text-align: center; min-width: 0; margin: 0; }
+.sgl-in:hover, .sgl-in:focus { border-color: var(--line); background: #fff; }
+.sgl-wide { width: 230px; }
+.sgl-time { width: 58px; }
+.sgl-plan { width: 72px; cursor: pointer; }
+.sgl-in.sgl-plan:hover { border-color: var(--brand-2); }
+.sgl-type { width: 40px; }
+.sgl-tbl textarea.sgl-remark { display: block; width: 150px; min-height: 34px; resize: vertical; font: inherit; font-size: 11.5px; line-height: 1.35; text-align: left; }
+.sgl-gps { color: var(--ok); font-weight: 700; }
+.sgl-manual { background: #e3f0fb; border-color: #6aa6d8; }
+.sgl-unmapped { text-decoration: underline dotted var(--warn); }
+.sgl-flag { background: #fff4e0; border-color: #e6b35a; }
+.sgl-in.sgl-matched { background: #e8f5e9; border-color: #6aae6e; }
+.sgl-matched-key { background: #e8f5e9; border: 1px solid #6aae6e; border-radius: 3px; padding: 0 4px; }
+.sgl-from { font-size: 11px; color: var(--ink-3); line-height: 1.3; }
+.sgl-tbl .sgl-plate { width: 86px; }
+.sgl-tbl .sgl-driver { width: 138px; }
+.sgl-tbl td.mono { white-space: nowrap; font-size: 12px; }
+.sgl-state { display: inline-block; max-width: 150px; font-size: 11.5px; line-height: 1.35; }
+.sgl-state.live { color: var(--brand); font-weight: 700; }
+.sgl-state.done { color: var(--ok); font-weight: 700; }
+.sgl-state.queued, .sgl-state.none { color: var(--ink-3); }
+.sgl-x { white-space: nowrap; }
+.sgl-note { cursor: help; margin-left: 2px; font-size: 11px; }
+.sgl-places, .sgl-jobs { margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 8px 12px; }
+.sgl-places summary, .sgl-jobs summary { cursor: pointer; }
+.sgl-places table td { padding: 4px 8px; }
+.sgl-ok { color: var(--ok); }
+.sgl-warn { color: var(--warn); }
+.sgl-gps-key { color: var(--ok); font-weight: 700; }
+.sgl-manual-key { background: #e3f0fb; padding: 0 4px; border-radius: 3px; }
+#sgl-date, #sgl-days { width: auto; }

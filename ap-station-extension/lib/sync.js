@@ -6,8 +6,9 @@
 (function (root) {
   // driver = ฐานข้อมูลคนขับของหน้า "จองรถ" (ชื่อ/เบอร์โทร/เลขบัตร) ใช้ร่วมกันทั้งทีม — ผู้ถือ anon key อ่านได้ทั้งหมด
   // booking = ตารางจองรถ 1 เอกสารต่อ (วันที่ × งานคุณ) — คนละงานคุณแก้พร้อมกันได้ไม่ชนกัน · ในเครื่องเก็บเป็น db.bookings[วันที่] จึงแปลงเป็น/จากรายการ db.bookingDocs ตอนซิงก์
-  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes', driver: 'bkDrivers', booking: 'bookingDocs' };
-  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id, driver: (d) => d.id, booking: (d) => d.id };
+  // sgl = แถวแผน Tracking SGL (1 เอกสารต่อแถว คนละแถวแก้พร้อมกันได้)
+  const COLLECTION = { trip: 'trips', station: 'stations', route: 'routes', driver: 'bkDrivers', booking: 'bookingDocs', sgl: 'sglRows' };
+  const ID_OF = { trip: (d) => d.key, station: (d) => d.id, route: (d) => d.id, driver: (d) => d.id, booking: (d) => d.id, sgl: (d) => d.id };
   const KINDS = Object.keys(COLLECTION).join(',');   // ใช้ในตัวกรอง kind=in.(...)
   const LOCAL_ONLY = ['lastPos', 'pending', 'lastGpsAt']; // เฉพาะเครื่อง/แยกซิงก์ต่างหาก
   const EPOCH = '1970-01-01T00:00:00Z';
@@ -110,7 +111,7 @@
     }
     for (const [k, rem] of remote) {
       if (seen.has(k) || (rem.data && rem.data._deleted)) continue;
-      if (rem.kind === 'driver' || rem.kind === 'booking') continue;   // คนขับ/ตารางจองใช้ร่วมกัน: "ตั้งเป็นเครื่องแม่" ไม่ลบของคนอื่นในกลาง
+      if (rem.kind === 'driver' || rem.kind === 'booking' || rem.kind === 'sgl') continue;   // คนขับ/ตารางจอง/แผน SGL ใช้ร่วมกัน: "ตั้งเป็นเครื่องแม่" ไม่ลบของคนอื่นในกลาง
       const res = await api(s, `docs?kind=eq.${rem.kind}&id=eq.${encodeURIComponent(rem.id)}`, { method: 'PATCH', body: JSON.stringify({ data: { _deleted: true }, rev: rem.rev + 1 }) });
       if (!res.ok) throw fail(res, 'ลบข้อมูลส่วนเกินในกลาง');
       meta.rev[k] = rem.rev + 1;
@@ -141,6 +142,8 @@
 
     const meta = { cursor: EPOCH, rev: {}, hash: {}, pos: {}, ...(db.syncMeta || {}) };
     const sum = { pulled: 0, pushed: 0, conflicts: 0 };
+    // อัปเดตเวอร์ชันที่รู้จักข้อมูลชนิดใหม่ → ดึงใหม่ตั้งแต่ต้น (รุ่นเก่าเลื่อน cursor ข้ามชนิดที่ไม่รู้จักไปแล้ว) ของที่รู้แล้วถูกข้ามด้วย rev
+    if (meta.kinds !== KINDS) { meta.cursor = EPOCH; meta.kinds = KINDS; }
     const coll = (kind) => db[COLLECTION[kind]];
 
     // 1) ดึงของใหม่จากเซิร์ฟเวอร์
@@ -229,7 +232,7 @@
     }
 
     meta.last = { at: new Date().toISOString(), ok: true, ...sum };
-    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, bkDrivers: db.bkDrivers, bookings: bookingsFrom(db.bookingDocs), syncMeta: meta });
+    await Store.save({ trips: db.trips, stations: db.stations, routes: db.routes, bkDrivers: db.bkDrivers, bookings: bookingsFrom(db.bookingDocs), sglRows: db.sglRows, syncMeta: meta });
     return { ok: true, message: `ซิงก์แล้ว · รับ ${sum.pulled} ส่ง ${sum.pushed}` + (sum.conflicts ? ` · ชนกัน ${sum.conflicts}` : ''), ...sum };
   }
 

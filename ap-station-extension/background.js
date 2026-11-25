@@ -95,6 +95,12 @@ async function runCycle(withGps) {
 
   if (syncOn) await trySync();
 
+  // Tracking SGL: เปิดติดตามรอบถัดไปของรถแต่ละคัน (คลาวด์รุ่นใหม่ทำเองด้วย ผลเหมือนกัน จึงไม่ชนกัน)
+  {
+    const q = await Store.load();
+    if (Detect.advanceQueue(q.trips, Detect.thaiDate(Date.now())).length) await Store.save({ trips: q.trips });
+  }
+
   // คลาวด์ถือว่าทำงานอยู่ถ้ารายงานล่าสุดสำเร็จและไม่เก่ากว่า 5 นาที
   const cs = cloud ? ((await Store.load()).syncMeta || {}).status : null;
   const cloudAlive = !!(cs && cs.ok && Date.now() - Date.parse(cs.at) < 5 * 60000);
