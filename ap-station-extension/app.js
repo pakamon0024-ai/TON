@@ -1231,16 +1231,30 @@
     const trucks = [];
     bkOwners(d).forEach((o) => {
       const idxs = d.rows.map((r, i) => i).filter((i) => d.rows[i].owner === o);
-      // รถแผน (แถวเปล่า plan=true ยังไม่มี HAWB) = 1 แถวต่อ 1 คันเสมอ · แถวที่มีข้อมูลที่ติดกันจัดคันละ 12 CTN ตามปกติ
-      let seg = [];
-      const flush = () => {
-        if (!seg.length) return;
-        const cur = seg;
-        Booking.groupTrucks(cur.map((i) => d.rows[i])).forEach((t) => { t.idx = t.idx.map((k) => cur[k]); t.owner = o; trucks.push(t); });
-        seg = [];
-      };
-      idxs.forEach((i) => { if (d.rows[i].plan) { flush(); trucks.push({ idx: [i], total: 0, status: 'plan', owner: o }); } else seg.push(i); });
-      flush();
+      // รถแผน (แถวเปล่า plan=true ยังไม่มี HAWB) = 1 แถวต่อ 1 คันเสมอ (ต่อท้าย)
+      // แถวข้อมูล: คันที่ใส่ทะเบียน/คนขับ/เส้นทางแล้ว "ล็อก" ไว้ตามเดิม (row.grp) กันทะเบียนสลับคันเมื่อจัดใหม่
+      //            แถวที่ยังไม่ล็อก จัดให้รวม CTN ได้ 12 พอดีมากคันที่สุด (สลับลำดับได้ ไม่แบ่ง HAWB) คันเศษอยู่ท้าย
+      const data = idxs.filter((i) => !d.rows[i].plan);
+      const assigned = (r) => !!(r.plate || r.driverId || r.route);
+      // ตารางที่ใส่ทะเบียนไว้ก่อนมีการล็อก: คงกลุ่มตามวิธีจัดเดิม (เรียงตามลำดับ) ของคันที่ใส่ไว้แล้ว
+      const old = data.filter((i) => !d.rows[i].grp);
+      if (old.some((i) => assigned(d.rows[i]))) {
+        Booking.groupSequential(old.map((i) => d.rows[i])).forEach((t) => {
+          const ids = t.idx.map((k) => old[k]);
+          if (ids.some((i) => assigned(d.rows[i]))) { const g = `m:${o}:${d.rows[ids[0]].hawb || ids[0]}`; ids.forEach((i) => { d.rows[i].grp = g; }); }
+        });
+      }
+      const locked = new Map();
+      data.filter((i) => d.rows[i].grp).forEach((i) => { const g = d.rows[i].grp; if (!locked.has(g)) locked.set(g, []); locked.get(g).push(i); });
+      const kept = [...locked.values()].map((ids) => {
+        const total = ids.reduce((s, i) => s + (Number(d.rows[i].ctn) || 0), 0);
+        return { idx: ids, total, status: total === Booking.CAP ? 'full' : total > Booking.CAP ? 'over' : 'partial' };
+      });
+      const free = data.filter((i) => !d.rows[i].grp);
+      const auto = Booking.groupTrucks(free.map((i) => d.rows[i])).map((t) => ({ ...t, idx: t.idx.map((k) => free[k]) }));
+      [...[...kept, ...auto.filter((t) => !t.rest)].sort((a, b) => a.idx[0] - b.idx[0]), ...auto.filter((t) => t.rest)]
+        .forEach((t) => { t.owner = o; trucks.push(t); });
+      idxs.filter((i) => d.rows[i].plan).forEach((i) => trucks.push({ idx: [i], total: 0, status: 'plan', owner: o }));
     });
     trucks.forEach((t, gi) => {
       t.gi = gi;
@@ -1250,6 +1264,15 @@
       t.plate = plate; t.driverId = driverId; t.seal = seal; t.route = route; t.tid = tid;
     });
     return trucks;
+  }
+
+  // เรียกหลังผู้ใช้ใส่/ล้างทะเบียน คนขับ หรือเส้นทางของคัน: มีค่าอย่างใดอย่างหนึ่ง = ล็อกกลุ่มแถวของคันนี้ · ล้างหมด = ปลดล็อกให้จัดใหม่ได้
+  function bkLock(d, truck) {
+    const rows = truck.idx.map((i) => d.rows[i]);
+    if (rows.some((r) => r.plan)) return;
+    const on = rows.some((r) => r.plate || r.driverId || r.route);
+    const g = on ? ((rows.find((r) => r.grp) || {}).grp || uid('g')) : '';
+    rows.forEach((r) => { r.grp = g; });
   }
 
   const FLAG_TIP = {
@@ -1358,7 +1381,7 @@
       <div class="table-wrap bk-wrap"><table class="bk-tbl">
         <thead><tr><th>No.</th><th>วันที่</th><th>PACKING NO.</th><th>HAWB</th><th>Total</th><th>Truck</th><th>Driver</th><th>Tel.</th><th>ID card number</th><th>เส้นทาง</th><th>งานคุณ</th><th></th></tr></thead>
         <tbody>${body}</tbody></table></div>
-      <p class="muted" style="margin-top:6px">จัดคัน: เรียงตามลำดับในตาราง สะสม CTN จนครบ 12 แล้วขึ้นคันใหม่ (ถ้าแถวถัดไปทำให้เกิน 12 จะปิดคันเดิมแล้วเริ่มคันใหม่) · แก้ HAWB/PACKING/CTN ในช่องได้ ระบบจัดคันใหม่ให้ทันที</p>`;
+      <p class="muted" style="margin-top:6px">จัดคัน: รวม CTN ให้ได้ <b>12 พอดีทุกคัน</b> โดยไม่แบ่ง HAWB (ลำดับเลขอาจสลับ) เศษที่เหลืออยู่คันท้าย · คันที่ใส่ทะเบียน/คนขับ/เส้นทางแล้วจะ <b>ล็อก</b> ไม่ถูกจัดใหม่ (ล้างทั้งสามช่องเพื่อปลดล็อก) · แก้ HAWB/PACKING/CTN ในช่องได้</p>`;
     mgr();
     if (bkSendOpen) renderBkSend();   // ตัวอย่างการส่ง Tracking ที่เปิดอยู่ ต้องคำนวณใหม่ตามตารางล่าสุด
   }
@@ -1446,6 +1469,7 @@
       const truck = bkTrucks(d)[+t.dataset.bkRoute];
       if (!truck) return;
       truck.idx.forEach((i) => { d.rows[i].route = t.value; });
+      bkLock(d, truck);
       if (t.value) db.bkConfig.lastRouteId = t.value;
       bkSave(); bkSaveCfg(); renderBooking();
       return;
@@ -1467,6 +1491,7 @@
         val = isPlate ? hit : hit.id;
       }
       truck.idx.forEach((i) => { d.rows[i][isPlate ? 'plate' : 'driverId'] = val; });
+      bkLock(d, truck);
       bkSave(); renderBooking();
     }
   });
@@ -1744,7 +1769,8 @@
       Booking.groupTrucks(newRows).forEach((g, k) => {
         const ph = planRows[k];
         if (!ph) return;
-        g.idx.forEach((i) => Object.assign(newRows[i], { plate: ph.plate || '', driverId: ph.driverId || '', seal: ph.seal || '', route: ph.route || '', tid: ph.tid || '' }));
+        const grp = ph.plate || ph.driverId || ph.route ? (ph.tid || uid('g')) : '';   // รถแผนที่ใส่ข้อมูลไว้แล้ว → ล็อกกลุ่มแถวนี้กับรถคันนั้น
+        g.idx.forEach((i) => Object.assign(newRows[i], { plate: ph.plate || '', driverId: ph.driverId || '', seal: ph.seal || '', route: ph.route || '', tid: ph.tid || '', grp }));
         used.add(ph);
       });
       const matched = used.size;

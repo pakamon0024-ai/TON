@@ -182,11 +182,13 @@
     return rows;
   }
 
-  // จัดกลุ่มเป็นคัน: เรียงตามลำดับในตาราง สะสม CTN จนครบ cap แล้วขึ้นคันใหม่ · ถ้าแถวถัดไปทำให้เกิน cap ปิดคันเดิมแล้วเริ่มคันใหม่ (ไม่แบ่งแถวเดียวกัน)
-  function groupTrucks(rows, cap) {
+  const statusOf = (total, C) => (total === C ? 'full' : total > C ? 'over' : 'partial');
+
+  // จัดตามลำดับ: สะสม CTN จนครบ cap · ถ้าแถวถัดไปทำให้เกิน ปิดคันเดิมแล้วเริ่มคันใหม่ (วิธีเดิม — ใช้กับ "เศษ" ท้ายตาราง และใช้คงกลุ่มของตารางเก่าที่ใส่ทะเบียนไว้แล้ว)
+  function groupSequential(rows, cap) {
     const C = cap || CAP, trucks = [];
     let cur = { idx: [], total: 0 };
-    const close = () => { if (cur.idx.length) trucks.push({ ...cur, status: cur.total === C ? 'full' : cur.total > C ? 'over' : 'partial' }); cur = { idx: [], total: 0 }; };
+    const close = () => { if (cur.idx.length) trucks.push({ ...cur, status: statusOf(cur.total, C) }); cur = { idx: [], total: 0 }; };
     rows.forEach((r, i) => {
       const c = Number(r.ctn) || 0;
       if (cur.idx.length && cur.total + c > C) close();
@@ -197,7 +199,90 @@
     return trucks;
   }
 
-  const api = { CAP, parseLines, parseCtn, refineTargets, applyRefine, voteText, finalize, groupTrucks, digitsOf };
+  // ทุกวิธีรวมจำนวนเต็มให้ได้ C (เรียงจากมากไปน้อย) จัดกลุ่มตามตัวที่ใหญ่สุด
+  function patternsByMax(C) {
+    const out = Array.from({ length: C + 1 }, () => []);
+    const walk = (rest, max, parts) => {
+      if (!rest) { out[parts[0]].push(parts.slice()); return; }
+      for (let p = Math.min(rest, max); p >= 1; p--) { parts.push(p); walk(rest - p, p, parts); parts.pop(); }
+    };
+    walk(C, C, []);
+    return out;
+  }
+  // จำนวนคันที่รวมได้ C พอดี "มากที่สุด" จากจำนวนแถวของแต่ละขนาด counts[ขนาด]
+  function makeMaxFull(C) {
+    const pats = patternsByMax(C), memo = new Map();
+    return function maxFull(c) {
+      let sum = 0, top = 0;
+      for (let w = 1; w <= C; w++) if (c[w]) { sum += w * c[w]; top = w; }
+      const bound = Math.floor(sum / C);
+      if (!bound) return 0;
+      const key = c.join(',');
+      if (memo.has(key)) return memo.get(key);
+      if (memo.size > 400000) throw new Error('too-complex');
+      let best = 0;
+      for (const p of pats[top]) {
+        let k = 0;
+        for (; k < p.length; k++) { if (!c[p[k]]) break; c[p[k]]--; }
+        if (k === p.length) best = Math.max(best, 1 + maxFull(c));
+        while (k > 0) c[p[--k]]++;
+        if (best === bound) break;
+      }
+      if (best < bound) { c[top]--; best = Math.max(best, maxFull(c)); c[top]++; }   // หรือไม่ใช้แถวขนาดใหญ่สุดแถวหนึ่ง
+      memo.set(key, best);
+      return best;
+    };
+  }
+
+  // จัดกลุ่มเป็นคัน: ทุกคันต้องรวมได้ cap (12) พอดี ให้ได้จำนวนคันมากที่สุด · ไม่แบ่งแถว (HAWB) แต่สลับลำดับได้
+  // เลือกชุดที่คงลำดับ HAWB มากที่สุด (แต่ละคันเริ่มจากแถวแรกสุดที่เหลือ แล้วเติมด้วยแถวถัด ๆ ไปที่เร็วที่สุดโดยไม่ทำให้จำนวนคันครบ 12 ลดลง)
+  // แถวที่เหลือ (เศษ) อยู่คันท้าย ๆ · แถวที่ CTN เกิน cap อยู่คันของตัวเอง · แถวที่ CTN ว่าง/ผิดรูปแบบ ไปรวมกับเศษ
+  // คืน [{ idx: [ลำดับแถว...], total, status: 'full' | 'partial' | 'over', rest }] (rest = คันเศษ)
+  function groupTrucks(rows, cap) {
+    const C = cap || CAP;
+    const size = (i) => { const c = Number(rows[i].ctn); return Number.isInteger(c) && c >= 1 && c <= C ? c : null; };
+    const over = [], odd = [], valid = [];
+    rows.forEach((r, i) => { if (Number(r.ctn) > C) over.push(i); else if (size(i) == null) odd.push(i); else valid.push(i); });
+    const counts = new Array(C + 1).fill(0);
+    valid.forEach((i) => counts[size(i)]++);
+    const full = [], rest = [];
+    try {
+      const maxFull = makeMaxFull(C);
+      let target = maxFull(counts);
+      const free = new Set(valid);
+      for (const a of valid) {
+        if (!free.has(a)) continue;
+        free.delete(a); counts[size(a)]--;
+        if (!target) { rest.push(a); continue; }
+        const later = valid.filter((i) => i > a && free.has(i));
+        const pick = [];
+        const search = (from, need) => {
+          if (!need) return maxFull(counts) === target - 1;
+          const tried = new Set();   // ขนาดเดียวกันในตำแหน่งเดียวกันให้ผลเหมือนกัน ลองแค่แถวแรกสุด
+          for (let j = from; j < later.length; j++) {
+            const w = size(later[j]);
+            if (w > need || tried.has(w)) continue;
+            tried.add(w); pick.push(later[j]); counts[w]--;
+            if (search(j + 1, need - w)) return true;
+            counts[w]++; pick.pop();
+          }
+          return false;
+        };
+        if (search(0, C - size(a))) { pick.forEach((i) => free.delete(i)); full.push([a, ...pick]); target--; }
+        else rest.push(a);
+      }
+    } catch (e) {
+      if (e.message !== 'too-complex') throw e;
+      return groupSequential(rows, C);   // ข้อมูลแปลกจนคำนวณไม่ไหว (ไม่เกิดกับตารางจองปกติ) → จัดตามลำดับ
+    }
+    const make = (idx, isRest) => { const total = idx.reduce((s, i) => s + (Number(rows[i].ctn) || 0), 0); return { idx, total, status: statusOf(total, C), rest: !!isRest }; };
+    const head = [...full.map((g) => make(g.sort((x, y) => x - y))), ...over.map((i) => make([i]))].sort((a, b) => a.idx[0] - b.idx[0]);
+    const tail = [...rest, ...odd].sort((x, y) => x - y);
+    const tailTrucks = groupSequential(tail.map((i) => rows[i]), C).map((t) => make(t.idx.map((k) => tail[k]), true));
+    return [...head, ...tailTrucks];
+  }
+
+  const api = { CAP, parseLines, parseCtn, refineTargets, applyRefine, voteText, finalize, groupTrucks, groupSequential, digitsOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Booking = api;
 })(this);
