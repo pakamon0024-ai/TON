@@ -57,7 +57,7 @@
   }
 
   // แก้ข้อมูลที่แชร์ → ให้ background ซิงก์ (รวมการแก้ถี่ ๆ เป็นรอบเดียว)
-  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers', 'bookings', 'sglRows'];
+  const SYNCED = ['trips', 'stations', 'routes', 'bkDrivers', 'bookings', 'sglRows', 'sglMaster'];
   let syncTimer = null;
   function kickSync() {
     if (!(db.settings.syncUrl && db.settings.syncKey) || typeof chrome === 'undefined' || !chrome.runtime) return;
@@ -213,6 +213,7 @@
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
       if (ch.sglRows) db.sglRows = ch.sglRows.newValue || [];
+      if (ch.sglMaster) db.sglMaster = ch.sglMaster.newValue || [];
       if (ch.trips) { db.trips = ch.trips.newValue || []; if ($('view-trips').classList.contains('active')) renderTrips(); }
       if (ch.gpsStatus) { db.gpsStatus = ch.gpsStatus.newValue; renderGpsPill(); }
       if (ch.syncStatus) { db.syncStatus = ch.syncStatus.newValue; renderGpsPill(); }
@@ -235,7 +236,7 @@
         if ($('view-trips').classList.contains('active')) renderTrips();
       }
       if (ch.routes) { db.routes = ch.routes.newValue || []; if ($('view-routes').classList.contains('active')) renderRoutes(); }
-      if (ch.sglRows || ch.trips || ch.stations || ch.bkDrivers || ch.syncMeta) sgl.refresh();
+      if (ch.sglRows || ch.sglMaster || ch.trips || ch.stations || ch.bkDrivers || ch.syncMeta) sgl.refresh();
     });
   }
   $('poll-now').addEventListener('click', async () => {
@@ -1838,7 +1839,7 @@
   // ---------- Tracking SGL (หน้าจออยู่ใน lib/sglview.js) ----------
   const sgl = SglView.init({
     db: () => db, persist, toast, uid, esc, thDate, todayStr, showTab, openEdit, statusLabel,
-    CLEAR: BK_CLEAR, plateChoices: bkPlateChoices, driverChoices: bkDriverChoices, resolve: bkResolve
+    CLEAR: BK_CLEAR, gpsPlates: bkGpsPlates, resolve: bkResolve
   });
 
   // ---------- เริ่ม ----------

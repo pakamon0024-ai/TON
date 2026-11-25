@@ -257,15 +257,16 @@ label.check input { width: auto; }
 .sgl-tbl { border-collapse: collapse; width: auto; font-size: 13px; }
 .sgl-tbl th { background: #92d050; color: #12232b; text-align: center; border: 1px solid #54702f; padding: 5px 6px; font-size: 12.5px; white-space: nowrap; }
 .sgl-tbl td { border: 1px solid #c3ccc0; padding: 2px 3px; text-align: center; vertical-align: middle; }
+.sgl-tbl td.sgl-day { white-space: nowrap; padding: 2px 6px; }
 .sgl-tbl td.sgl-place { background: #e2f0d9; }
 .sgl-in { border: 1px solid transparent; border-radius: 5px; padding: 4px; background: transparent; text-align: center; min-width: 0; margin: 0; }
 .sgl-in:hover, .sgl-in:focus { border-color: var(--line); background: #fff; }
-.sgl-wide { width: 230px; }
+.sgl-wide { width: 215px; }
 .sgl-time { width: 58px; }
-.sgl-plan { width: 72px; cursor: pointer; }
+.sgl-plan { width: 72px; cursor: pointer; padding-left: 2px; padding-right: 2px; }
 .sgl-in.sgl-plan:hover { border-color: var(--brand-2); }
 .sgl-type { width: 40px; }
-.sgl-tbl textarea.sgl-remark { display: block; width: 150px; min-height: 34px; resize: vertical; font: inherit; font-size: 11.5px; line-height: 1.35; text-align: left; }
+.sgl-tbl textarea.sgl-remark { display: block; width: 135px; min-height: 34px; resize: vertical; font: inherit; font-size: 11.5px; line-height: 1.35; text-align: left; }
 .sgl-gps { color: var(--ok); font-weight: 700; }
 .sgl-manual { background: #e3f0fb; border-color: #6aa6d8; }
 .sgl-unmapped { text-decoration: underline dotted var(--warn); }
@@ -282,6 +283,16 @@ label.check input { width: auto; }
 .sgl-state.queued, .sgl-state.none { color: var(--ink-3); }
 .sgl-x { white-space: nowrap; }
 .sgl-note { cursor: help; margin-left: 2px; font-size: 11px; }
+.sgl-gps-plates { max-height: 130px; overflow: auto; }
+#sgl-mgr textarea { width: 100%; font: inherit; }
+.sgl-views { display: flex; gap: 4px; margin: 4px 0 10px; border-bottom: 2px solid var(--line); }
+.sgl-views button { background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; padding: 7px 14px; cursor: pointer; color: var(--ink-2); font: inherit; }
+.sgl-views button.on { border-bottom-color: var(--brand); color: var(--brand); font-weight: 700; }
+.sgl-track-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.sgl-track td { padding: 6px 8px; white-space: nowrap; }
+.sgl-track th.sgl-title { font-size: 15px; padding: 9px; }
+.sgl-track th.sgl-track-state, .sgl-track td.sgl-track-state { background: #fff; border-style: dashed; white-space: normal; min-width: 110px; }
+.sgl-track th.sgl-track-state div { font-weight: 400; font-size: 11px; color: var(--ink-3); }
 .sgl-places, .sgl-jobs { margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 8px 12px; }
 .sgl-places summary, .sgl-jobs summary { cursor: pointer; }
 .sgl-places table td { padding: 4px 8px; }

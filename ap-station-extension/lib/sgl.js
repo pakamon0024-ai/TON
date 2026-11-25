@@ -146,8 +146,8 @@
     return `${+m[1]}:${m[2]}`;
   }
 
-  // ตัวเลือกในช่องแพลน: "ขึ้นค้าง" + 8:00-18:00 ทุก 30 นาที (พิมพ์เวลาอื่นหรือช่วงเวลาเองได้)
-  const planChoices = () => ['ขึ้นค้าง', ...Array.from({ length: 21 }, (_, i) => `${8 + Math.floor(i / 2)}:${i % 2 ? '30' : '00'}`)];
+  // ตัวเลือกในช่องแพลน: "ขึ้นค้าง" + 8:00-18:00 ทุกชั่วโมง (พิมพ์เวลาอื่นหรือช่วงเวลาเองได้)
+  const planChoices = () => ['ขึ้นค้าง', ...Array.from({ length: 11 }, (_, i) => `${8 + i}:00`)];
 
   // เวลาแผนเป็นข้อความอิสระ ("ขึ้นค้าง", "9.00", ช่วง "9:00-11:00" ใช้เวลาเริ่ม) → นาที ใช้เรียงรอบ · "ขึ้นค้าง" = งานค้างจากก่อนหน้า ต้องวิ่งก่อน
   function planMinutes(s) {
@@ -358,12 +358,33 @@
     return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : String(s || '');
   }
   const tripKey = (rowId) => 'sgl|' + rowId;
+
+  // ---------- ฐานข้อมูลรถ/คนขับของ Tracking SGL ----------
+  const plateKey = (s) => String(s || '').toLowerCase().replace(/[\s\-_.]/g, '');
+  // วางหลายบรรทัดจาก Excel/แชต: "ชื่อ นามสกุล 081-234-5678" (คั่นด้วยเว้นวรรค แท็บ หรือจุลภาค) → { name, phone }
+  function parseDriverLines(text) {
+    const out = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      let rest = line.replace(/[\t,;|]+/g, ' ').trim();
+      if (!rest) continue;
+      let phone = '';
+      const m = rest.match(/(?:\+?\d[\d\- ]{7,}\d)\s*$/);
+      if (m) {
+        phone = m[0].replace(/\D/g, '');
+        if (phone.length === 9 && /^[689]/.test(phone)) phone = '0' + phone;   // Excel ตัดศูนย์หน้าเบอร์ทิ้ง
+        rest = rest.slice(0, m.index).trim();
+      }
+      rest = rest.replace(/^\d{1,3}[.)]\s*/, '').replace(/\s+/g, ' ').trim();   // ตัดเลขลำดับหน้าชื่อ
+      if (rest) out.push({ name: rest, phone });
+    }
+    return out;
+  }
   // เรียงแถวในวันเดียวกันตามลำดับที่นำเข้า/แทรก
   const sortRows = (rows) => [...rows].sort((a, b) => (a.pos || 0) - (b.pos || 0) || (a.id < b.id ? -1 : 1));
 
   const api = {
     findGrid, cellInk, wordSpans, respace, cleanText, parseDate, parseTime, planChoices, planMinutes, mapHeader, parseTable, expand,
-    normPlace, stationFor, placeScore, matchStation, suggestName, formDate, clock, actuals, fmtPhone, tripKey, sortRows
+    normPlace, stationFor, placeScore, matchStation, suggestName, formDate, clock, actuals, fmtPhone, tripKey, plateKey, parseDriverLines, sortRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Sgl = api;

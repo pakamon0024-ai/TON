@@ -10,12 +10,28 @@
     let date = todayStr();
     let draft = null;        // ตัวอย่างหลังอ่านภาพ (ยังไม่บันทึก) { entries, raw, imageUrl, route, replace }
     let sendOpen = false;
+    let view = 'plan';       // 'plan' = ตารางแผน (แก้ได้) · 'track' = ติดตาม GPS (หน้าตาตามแบบฟอร์ม ไม่มี Remark)
     let lastHtml = '', stale = false;
 
     const rowsOf = (d) => Sgl.sortRows(db().sglRows.filter((r) => r.date === d));
     const tripOf = (row) => db().trips.find((t) => t.key === Sgl.tripKey(row.id)) || null;
     const station = (place) => Sgl.stationFor(db().stations, place);
-    const driverOf = (id) => db().bkDrivers.find((x) => x.id === id) || null;
+    // คนขับของเมนูนี้อยู่ใน db.sglMaster แยกจากหน้าจองรถ · แถวที่เคยเลือกคนขับจากหน้าจองรถ (รุ่น 0.6.0) ยังแสดงชื่อเดิมได้
+    const sglDrivers = () => db().sglMaster.filter((x) => x.type === 'driver');
+    const sglTrucks = () => db().sglMaster.filter((x) => x.type === 'truck');
+    const driverOf = (id) => (id ? sglDrivers().find((x) => x.id === id) || db().bkDrivers.find((x) => x.id === id) || null : null);
+    function driverChoices() {
+      const list = sglDrivers().filter((x) => x.name);
+      const count = {};
+      list.forEach((x) => (count[x.name] = (count[x.name] || 0) + 1));
+      return list.sort((a, b) => a.name.localeCompare(b.name, 'th')).map((x, i) => ({ id: x.id, label: count[x.name] > 1 ? `${x.name} · ${x.phone ? Sgl.fmtPhone(x.phone) : '#' + (i + 1)}` : x.name }));
+    }
+    // ทะเบียน = รถที่ระบบ GPS รู้จัก + ที่เพิ่มในฐานข้อมูลของเมนูนี้
+    function plateChoices() {
+      const seen = new Map();
+      for (const p of [...ctx.gpsPlates().map((x) => x.plate), ...sglTrucks().map((x) => x.plate)]) if (p && !seen.has(Sgl.plateKey(p))) seen.set(Sgl.plateKey(p), p);
+      return [...seen.values()].sort((a, b) => a.localeCompare(b, 'th'));
+    }
     const hasEvents = (t) => !!(t && (t.events || []).length);
     // ชื่อที่ผู้ใช้เคยยืนยันในแผน (ไม่ใช้ชื่อสถานี เพราะตัวสะกดในรายงานต้องตามแผนของลูกค้า)
     const knownPlaces = () => [...new Set(db().sglRows.flatMap((r) => [r.from, r.to]).filter(Boolean))];
@@ -29,6 +45,10 @@
     for (const id of ['sgl-body', 'sgl-preview']) {
       $(id).addEventListener('focusin', (e) => { if (isPick(e.target)) { e.target.dataset.prev = e.target.value; e.target.value = ''; } });
       $(id).addEventListener('focusout', (e) => { const t = e.target; if (isPick(t) && t.value === '' && t.dataset.prev != null) t.value = t.dataset.prev; });
+    }
+    // คลิกครั้งเดียวให้รายการเปิดเลย (ปกติ Chrome ต้องคลิกซ้ำหรือกดลูกศรเล็ก)
+    for (const id of ['sgl-body', 'sgl-preview']) {
+      $(id).addEventListener('click', (e) => { if (isPick(e.target) && e.target.showPicker) { try { e.target.showPicker(); } catch (err) { /* เบราว์เซอร์ไม่รองรับ ใช้ลูกศรตามเดิม */ } } });
     }
     const planValue = (v) => (v === CLEAR ? '' : Sgl.parseTime(v) || v);
 
@@ -132,6 +152,26 @@
       return '<div class="notice warn" style="margin:0 0 10px"><b>ตัวดึง GPS บนคลาวด์ยังเป็นรุ่นเก่า</b> — ตอนนี้การเปิดรอบถัดไปทำโดยเครื่องที่เปิด Chrome อยู่ และรถที่วนอยู่หน้าจุดส่งอาจถูกนับเป็นรอบใหม่ ควรให้ผู้ดูแลอัปเดตฟังก์ชัน gps-poll</div>';
     }
 
+    // ---------- มุมมองติดตาม GPS: เฉพาะแถวที่ส่งไป Tracking แล้ว ----------
+    const viewTabs = (rows) => `<div class="sgl-views"><button data-sgl-view="plan"${view === 'plan' ? ' class="on"' : ''}>แผนงาน (${rows.length})</button><button data-sgl-view="track"${view === 'track' ? ' class="on"' : ''}>ติดตาม GPS (${rows.filter(tripOf).length})</button></div>`;
+    function trackHtml(rows) {
+      const sent = rows.filter(tripOf);
+      if (!sent.length) return `<div class="empty">ยังไม่มีแถวที่ส่งไป Tracking ของวันที่ ${esc(thDate(date))} — ใส่ทะเบียนในมุมมอง "แผนงาน" แล้วกด "ส่งไป Tracking"</div>`;
+      const model = formModel(sent), states = sent.map((r) => rowState(r, tripOf(r)));
+      const count = (cls) => states.filter((s) => s.cls === cls).length;
+      const head = SglExport.headCells();
+      const th = (h) => `<th colspan="${h.c1 - h.c0 + 1}" rowspan="${h.r1 - h.r0 + 1}">${esc(h.text)}</th>`;
+      const body = model.lines.map((line, i) => `<tr>${SglExport.COLS.map(([key, , , , place]) => `<td${place ? ' class="sgl-place"' : ''}>${esc(line[key])}</td>`).join('')}` +
+        `<td class="sgl-track-state"><span class="sgl-state ${states[i].cls}">${esc(states[i].text)}</span> <button class="linklike" data-sgl-edit="${esc(Sgl.tripKey(sent[i].id))}" title="แก้สถานะ/เวลาของเที่ยวนี้">แก้</button></td></tr>`).join('');
+      return `<div class="sgl-track-bar"><div class="chips"><span class="chip"><b>${sent.length}</b> รอบใน Tracking</span><span class="chip"><b>${count('live')}</b> กำลังติดตาม</span><span class="chip"><b>${count('queued')}</b> รอคิว</span><span class="chip"><b>${count('done')}</b> จบรอบ</span>${rows.length - sent.length ? `<span class="chip bk-chip-warn"><b>${rows.length - sent.length}</b> ยังไม่ส่ง (ไม่อยู่ในตารางนี้)</span>` : ''}</div>
+        <div class="spacer"></div><button class="btn primary" id="sgl-track-png" title="บันทึกตารางนี้เป็นภาพ PNG (ไม่มีคอลัมน์สถานะและ Remark)">บันทึกภาพตาราง</button></div>
+        <div class="table-wrap"><table class="sgl-tbl sgl-track"><thead>
+          <tr><th class="sgl-title" colspan="${SglExport.COLS.length}">${esc(model.title)}</th><th rowspan="3" class="sgl-track-state">สถานะ GPS<div>(ไม่อยู่ในภาพ)</div></th></tr>
+          <tr>${head.filter((h) => h.r0 === 0).map(th).join('')}</tr>
+          <tr>${head.filter((h) => h.r0 === 1).map(th).join('')}</tr></thead><tbody>${body}</tbody></table></div>
+        <p class="muted" style="margin-top:6px">เวลาอัปเดตเองเมื่อ GPS จับได้ · พิมพ์ทับเวลา (เช่น "รอขึ้นงาน") ได้ในมุมมอง "แผนงาน"</p>`;
+    }
+
     function html() {
       const rows = rowsOf(date);
       const counts = {};
@@ -144,14 +184,15 @@
         <div class="spacer"></div>
         <button class="btn" id="sgl-add">+ เพิ่มแถว</button>
         ${rows.length ? `<button class="btn primary" id="sgl-send">ส่งไป Tracking</button>
-        <button class="btn" id="sgl-png">บันทึกภาพ (ส่งลูกค้า)</button>
+        ${view === 'plan' ? '<button class="btn" id="sgl-png">บันทึกภาพ (ส่งลูกค้า)</button>' : ''}
         <button class="btn" id="sgl-xlsx">ส่งออก Excel</button>
         <button class="btn ghost danger" id="sgl-clear">ล้างตารางวันนี้</button>` : ''}
       </div>`;
+      if (rows.length && view === 'track') return bar + viewTabs(rows) + cloudNotice() + trackHtml(rows);
       if (!rows.length) return bar + `<div class="empty">ยังไม่มีแผน SGL ของวันที่ ${esc(thDate(date))} — นำเข้าภาพแผนด้านบน หรือกด "+ เพิ่มแถว"</div>`;
 
-      const plates = `<datalist id="sgl-plate-list"><option value="${CLEAR}"></option>${ctx.plateChoices().map((p) => `<option value="${esc(p)}"></option>`).join('')}</datalist>`;
-      const choices = ctx.driverChoices();
+      const plates = `<datalist id="sgl-plate-list"><option value="${CLEAR}"></option>${plateChoices().map((p) => `<option value="${esc(p)}"></option>`).join('')}</datalist>`;
+      const choices = driverChoices();
       const drivers = `<datalist id="sgl-driver-list"><option value="${CLEAR}"></option>${choices.map((x) => `<option value="${esc(x.label)}"></option>`).join('')}</datalist>`;
       const inp = (r, f, cls, tip) => `<input class="sgl-in ${cls}" data-sgl="${f}" data-id="${esc(r.id)}" value="${esc(r[f] || '')}"${tip ? ` title="${esc(tip)}"` : ''}>`;
       const plan = (r, f) => `<input class="sgl-in sgl-plan" list="sgl-time-list" autocomplete="off" data-sgl="${f}" data-id="${esc(r.id)}" value="${esc(r[f] || '')}" placeholder="เลือก…" title="คลิกเพื่อเลือกเวลา หรือพิมพ์เอง เช่น 8:15 หรือ 9:00-11:00">`;
@@ -168,11 +209,12 @@
         const note = r.job ? 'งาน: ' + r.job : '';
         return `<tr>
           <td class="num">${i + 1}${note ? `<span class="sgl-note" title="${esc(note)}">📝</span>` : ''}</td>
+          <td class="sgl-day">${esc(Sgl.formDate(r.date))}</td>
           ${place('from')}<td>${plan(r, 'planPick')}</td><td>${act(r, a, 'pickIn')}</td><td>${act(r, a, 'pickOut')}</td>
           ${place('to')}<td>${plan(r, 'planDel')}</td><td>${act(r, a, 'delIn')}</td><td>${act(r, a, 'delOut')}</td>
           <td>${inp(r, 'type', 'sgl-type')}</td>
           <td><input class="bk-combo sgl-plate" list="sgl-plate-list" data-sgl-plate="${esc(r.id)}" value="${esc(r.plate)}" placeholder="ทะเบียน…" autocomplete="off"></td>
-          <td><input class="bk-combo sgl-driver" list="sgl-driver-list" data-sgl-driver="${esc(r.id)}" value="${esc((choices.find((x) => x.id === r.driverId) || {}).label || '')}" placeholder="คนขับ…" autocomplete="off"></td>
+          <td><input class="bk-combo sgl-driver" list="sgl-driver-list" data-sgl-driver="${esc(r.id)}" value="${esc((choices.find((x) => x.id === r.driverId) || {}).label || (drv ? drv.name : ''))}" placeholder="คนขับ…" autocomplete="off"></td>
           <td class="mono">${drv ? esc(Sgl.fmtPhone(drv.phone)) : ''}</td>
           <td><textarea class="sgl-in sgl-remark" rows="2" data-sgl="remark" data-id="${esc(r.id)}" title="${esc(r.remark || '')}">${esc(r.remark || '')}</textarea></td>
           <td><span class="sgl-state ${st.cls}">${esc(st.text)}</span>${t ? ` <button class="linklike" data-sgl-edit="${esc(t.key)}" title="แก้สถานะ/เวลาของเที่ยวนี้ (ใช้เมื่อ GPS พลาด ทำให้รอบถัดไปค้างคิว)">แก้</button>` : ''}</td>
@@ -180,19 +222,105 @@
       }).join('');
       const sent = rows.filter(tripOf).length;
       const jobs = [...new Map(rows.filter((r) => r.job).map((r) => [`${r.from}|${r.to}|${r.job}`, r])).values()];
-      return bar + cloudNotice() + placesPanel(rows) +
+      return bar + viewTabs(rows) + cloudNotice() + placesPanel(rows) +
         `<div class="chips" style="margin:8px 0"><span class="chip"><b>${rows.length}</b> แถว (รอบ)</span><span class="chip"><b>${new Set(rows.map((r) => r.plate).filter(Boolean)).size}</b> ทะเบียน</span><span class="chip"><b>${sent}</b> อยู่ใน Tracking</span>${rows.length - sent ? `<span class="chip bk-chip-warn"><b>${rows.length - sent}</b> ยังไม่ส่ง</span>` : ''}</div>
         ${plates}${drivers}
         <div class="table-wrap"><table class="sgl-tbl"><thead>
-          <tr><th rowspan="2">#</th><th rowspan="2">สถานที่รับ</th><th colspan="3">เวลารับ</th><th rowspan="2">สถานที่ส่ง</th><th colspan="3">เวลาส่ง</th><th rowspan="2">Truck type</th><th rowspan="2">Truck No.</th><th rowspan="2">Driver Name</th><th rowspan="2">Tel.</th><th rowspan="2">Remark</th><th rowspan="2">สถานะ GPS</th><th rowspan="2"></th></tr>
+          <tr><th rowspan="2">#</th><th rowspan="2">วันที่</th><th rowspan="2">สถานที่รับ</th><th colspan="3">เวลารับ</th><th rowspan="2">สถานที่ส่ง</th><th colspan="3">เวลาส่ง</th><th rowspan="2">Truck type</th><th rowspan="2">Truck No.</th><th rowspan="2">Driver Name</th><th rowspan="2">Tel.</th><th rowspan="2">Remark</th><th rowspan="2">สถานะ GPS</th><th rowspan="2"></th></tr>
           <tr><th>แพลน</th><th>เข้าจริง</th><th>ออกจริง</th><th>แพลน</th><th>เข้าจริง</th><th>ออกจริง</th></tr></thead><tbody>${body}</tbody></table></div>
         <p class="muted" style="margin-top:6px">1 แถว = รถ 1 คัน 1 รอบ · รถคันเดียวใส่หลายแถวได้ GPS จะลงเวลา<b>ทีละรอบ</b> เรียงตามเวลาแผนรับ ("ขึ้นค้าง" มาก่อน) จบรอบเมื่อรถออกจากจุดส่ง · เวลา<span class="sgl-gps-key">สีเขียว</span> = GPS · <span class="sgl-manual-key">สีฟ้า</span> = พิมพ์เอง</p>` +
         (jobs.length ? `<details class="sgl-jobs"><summary>ชื่องานจากแผน (Remark และชื่องานไม่แสดงในแบบฟอร์มที่ส่งออก)</summary><ul>${jobs.map((r) => `<li><b>${esc(r.from)} → ${esc(r.to)}</b>${' · ' + esc(r.job)}</li>`).join('')}</ul></details>` : '');
     }
 
+    // ---------- ฐานข้อมูลรถ / พนักงานขับรถ (เฉพาะเมนูนี้ ใช้ร่วมกันทั้งทีม) ----------
+    let lastMgr = '';
+    function renderMgr() {
+      const gps = ctx.gpsPlates(), drivers = sglDrivers(), trucks = sglTrucks();
+      $('sgl-mgr-sum').textContent = `· คนขับ ${drivers.length} คน · รถจาก GPS ${gps.length} คัน${trucks.length ? ` · เพิ่มเอง ${trucks.length}` : ''}${db().settings.syncUrl && db().settings.syncKey ? ' · ใช้ร่วมกันทั้งทีม' : ' · ยังไม่ได้เปิดซิงก์ — อยู่เครื่องนี้เท่านั้น'}`;
+      const next = `<div class="bk-mgr-grid">
+        <div>
+          <h3 class="bk-h">รถจาก GPS <span class="muted">(${gps.length} คัน)</span></h3>
+          <p class="muted" style="margin:0 0 6px">รถที่ระบบเคยได้พิกัดหรือเคยมีเที่ยว — ระบบ GPS ที่ใช้อยู่ขอข้อมูลได้ทีละทะเบียน จึงไม่มีรายชื่อรถทั้งกองให้ดึง</p>
+          <div class="bk-plates sgl-gps-plates">${gps.map((x) => `<span class="chip">${esc(x.plate)}</span>`).join('') || '<span class="muted">ยังไม่มี</span>'}</div>
+          <h3 class="bk-h" style="margin-top:12px">รถที่เพิ่มเอง <span class="muted">(ที่ GPS ยังไม่เคยเห็น)</span></h3>
+          <div class="bk-plates">${trucks.map((x) => `<span class="chip">${esc(x.plate)} <button class="bk-del" data-sgl-tdel="${esc(x.id)}" title="ลบ">✕</button></span>`).join('') || '<span class="muted">ไม่มี</span>'}</div>
+          <textarea id="sgl-truck-new" rows="2" placeholder="70-3357, 71-2338 (ใส่หลายคันได้ คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)"></textarea>
+          <div class="btn-row"><button class="btn" id="sgl-truck-add">เพิ่มทะเบียน</button></div>
+        </div>
+        <div>
+          <h3 class="bk-h">พนักงานขับรถ SGL <span class="muted">(แยกจากหน้าจองรถ)</span></h3>
+          <div class="table-wrap"><table class="bk-dtbl"><thead><tr><th>ชื่อ-สกุล</th><th>เบอร์โทร</th><th></th></tr></thead><tbody>
+            ${drivers.map((x) => `<tr><td><input data-sgl-d="name" data-id="${esc(x.id)}" value="${esc(x.name || '')}"></td><td><input data-sgl-d="phone" data-id="${esc(x.id)}" value="${esc(Sgl.fmtPhone(x.phone))}" size="14"></td><td><button class="bk-del" data-sgl-ddel="${esc(x.id)}" title="ลบคนขับ">✕</button></td></tr>`).join('') || '<tr><td colspan="3" class="muted">ยังไม่มีคนขับ</td></tr>'}
+          </tbody></table></div>
+          <div class="btn-row"><button class="btn" id="sgl-d-add">+ เพิ่มคนขับ</button></div>
+          <details style="margin-top:8px"><summary>เพิ่มหลายคนพร้อมกัน (วางจาก Excel / แชต)</summary>
+            <textarea id="sgl-d-bulk" rows="5" placeholder="1 คนต่อ 1 บรรทัด: ชื่อ นามสกุล เบอร์โทร&#10;สมชาย ใจดี 081-234-5678"></textarea>
+            <div class="btn-row"><button class="btn" id="sgl-d-import">เพิ่มรายชื่อ</button></div>
+          </details>
+        </div></div>`;
+      if (next !== lastMgr) { $('sgl-mgr-body').innerHTML = next; lastMgr = next; }
+    }
+    const saveMaster = async () => { await persist(['sglMaster']); lastMgr = ''; redraw(); };
+    const mgrBox = $('sgl-mgr-body');
+    mgrBox.addEventListener('change', async (e) => {
+      const el = e.target;
+      if (!el.dataset.sglD) return;
+      const x = db().sglMaster.find((y) => y.id === el.dataset.id);
+      if (!x) return;
+      x[el.dataset.sglD] = el.dataset.sglD === 'phone' ? el.value.replace(/\D/g, '') : el.value.trim();
+      if (el.dataset.sglD === 'phone') el.value = Sgl.fmtPhone(x.phone);
+      await persist(['sglMaster']);
+      await saveRows(db().sglRows.filter((r) => r.driverId === x.id));   // ชื่อคนขับในเที่ยว Tracking เปลี่ยนตาม
+      redraw();   // ไม่ล้าง lastMgr: ค่าในช่องตรงกับที่พิมพ์อยู่แล้ว กันเคอร์เซอร์หลุดตอนกด Tab ไปช่องถัดไป
+    });
+    mgrBox.addEventListener('click', async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.id === 'sgl-d-add') {
+        const x = { id: uid('sgld'), type: 'driver', name: '', phone: '' };
+        db().sglMaster.push(x);
+        await saveMaster();
+        const el = mgrBox.querySelector(`[data-sgl-d="name"][data-id="${x.id}"]`);
+        if (el) el.focus();
+        return;
+      }
+      if (b.id === 'sgl-d-import') {
+        const have = new Set(sglDrivers().map((x) => x.name.replace(/\s/g, '') + '|' + x.phone));
+        const found = Sgl.parseDriverLines($('sgl-d-bulk').value);
+        const fresh = found.filter((x) => !have.has(x.name.replace(/\s/g, '') + '|' + x.phone) && have.add(x.name.replace(/\s/g, '') + '|' + x.phone));
+        if (!found.length) return toast('ไม่พบรายชื่อในข้อความที่วาง', true);
+        fresh.forEach((x) => db().sglMaster.push({ id: uid('sgld'), type: 'driver', ...x }));
+        await saveMaster();
+        const noPhone = fresh.filter((x) => !x.phone).length;
+        toast(`เพิ่มคนขับ ${fresh.length} คน${found.length - fresh.length ? ` · ข้ามที่มีแล้ว ${found.length - fresh.length}` : ''}${noPhone ? ` · ไม่มีเบอร์ ${noPhone} คน` : ''}`);
+        return;
+      }
+      if (b.id === 'sgl-truck-add') {
+        const have = new Set(plateChoices().map(Sgl.plateKey));
+        const list = $('sgl-truck-new').value.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+        const fresh = list.filter((p) => !have.has(Sgl.plateKey(p)) && have.add(Sgl.plateKey(p)));
+        if (!fresh.length) return toast(list.length ? 'ทะเบียนเหล่านี้มีในรายการแล้ว' : 'ใส่ทะเบียนก่อน', true);
+        fresh.forEach((plate) => db().sglMaster.push({ id: uid('sglt'), type: 'truck', plate }));
+        await saveMaster();
+        toast(`เพิ่มทะเบียน ${fresh.length} คัน`);
+        return;
+      }
+      const id = b.dataset.sglDdel || b.dataset.sglTdel;
+      if (!id) return;
+      const x = db().sglMaster.find((y) => y.id === id);
+      if (!x) return;
+      const used = x.type === 'driver' ? db().sglRows.filter((r) => r.driverId === id) : [];
+      if (!confirm(x.type === 'driver' ? `ลบคนขับ "${x.name || '(ไม่มีชื่อ)'}"?${used.length ? `\nถูกใช้อยู่ ${used.length} แถว ช่องคนขับของแถวเหล่านั้นจะว่าง` : ''}` : `ลบทะเบียน "${x.plate}" ออกจากรายการ?`)) return;
+      db().sglMaster = db().sglMaster.filter((y) => y.id !== id);
+      used.forEach((r) => { r.driverId = ''; });
+      if (used.length) await saveRows(used);
+      await saveMaster();
+    });
+
     function render() {
       const next = html();
       if (next !== lastHtml) { $('sgl-body').innerHTML = next; lastHtml = next; }
+      if (!mgrBox.contains(document.activeElement)) renderMgr();
       stale = false;
       if (sendOpen) renderSend();
     }
@@ -232,7 +360,9 @@
         }
         await persist(['trips']);   // persist() เปิดคิวรอบแรกของแต่ละคันให้
         sendOpen = false;
+        view = 'track';   // แสดงผลการติดตามในเมนูนี้ทันที
         renderSend(); redraw();
+        $('sgl-body').scrollIntoView({ block: 'start' });
         toast(`ส่งไป Tracking ${list.length} รอบ`);
       });
     }
@@ -269,11 +399,11 @@
       const r = rowById(isPlate ? el.dataset.sglPlate : el.dataset.sglDriver);
       if (!r) return;
       const text = el.value.trim();
-      const items = isPlate ? ctx.plateChoices().map((p) => ({ id: p, label: p })) : ctx.driverChoices();
+      const items = isPlate ? plateChoices().map((p) => ({ id: p, label: p })) : driverChoices();
       let value = '';
       if (text && text !== CLEAR) {
         const hit = ctx.resolve(text, items, (x) => x.label);
-        if (!hit) { toast(isPlate ? `ไม่พบทะเบียน "${text}" — เพิ่มได้ที่แท็บจองรถ (ฐานข้อมูลคนขับ / ทะเบียนรถ)` : `ไม่พบคนขับ "${text}" — เพิ่มได้ที่แท็บจองรถ (ฐานข้อมูลคนขับ / ทะเบียนรถ)`, true); redraw(); return; }
+        if (!hit) { toast(`ไม่พบ${isPlate ? 'ทะเบียน' : 'คนขับ'} "${text}" — เพิ่มได้ที่ "ฐานข้อมูลรถ / พนักงานขับรถ" ด้านล่างตาราง`, true); redraw(); return; }
         value = hit.id;
       }
       if (isPlate) r.plate = value; else r.driverId = value;
@@ -300,15 +430,17 @@
     body.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.id === 'sgl-add') { db().sglRows.push(blankRow({ pos: nextPos(date) })); await saveRows([]); redraw(); return; }
+      if (b.dataset.sglView) { view = b.dataset.sglView; redraw(); return; }
+      if (b.id === 'sgl-add') { view = 'plan'; db().sglRows.push(blankRow({ pos: nextPos(date) })); await saveRows([]); redraw(); return; }
       if (b.id === 'sgl-send') { sendOpen = true; renderSend(); $('sgl-send-box').scrollIntoView({ block: 'nearest' }); return; }
       if (b.id === 'sgl-xlsx') {
         download(new Blob([SglExport.buildXlsx(formModel(rowsOf(date)))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `tracking-sgl-${date.replace(/-/g, '')}.xlsx`);
         toast('ส่งออกแล้ว');
         return;
       }
-      if (b.id === 'sgl-png') {
-        try { download(await SglExport.toBlob(formModel(rowsOf(date))), `tracking-sgl-${date.replace(/-/g, '')}.png`); toast('บันทึกภาพแล้ว'); }
+      if (b.id === 'sgl-png' || b.id === 'sgl-track-png') {
+        const list = b.id === 'sgl-track-png' ? rowsOf(date).filter(tripOf) : rowsOf(date);
+        try { download(await SglExport.toBlob(formModel(list)), `tracking-sgl-${date.replace(/-/g, '')}.png`); toast('บันทึกภาพแล้ว'); }
         catch (err) { toast('บันทึกภาพไม่สำเร็จ: ' + err.message, true); }
         return;
       }

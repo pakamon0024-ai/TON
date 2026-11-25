@@ -56,7 +56,7 @@
   }
 
   async function load() {
-    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus', 'bookings', 'bkDrivers', 'bkConfig', 'sglRows']);
+    const d = await getRaw(['stations', 'routes', 'trips', 'settings', 'seeded', 'gpsStatus', 'syncMeta', 'syncStatus', 'bookings', 'bkDrivers', 'bkConfig', 'sglRows', 'sglMaster']);
     if (!d.seeded) {
       d.stations = FIXED_STATIONS.slice();
       d.routes = DEFAULT_ROUTES.slice();
@@ -80,6 +80,7 @@
     d.bookings = d.bookings || {};          // { 'yyyy-mm-dd': { title, owner, rows: [{ hawb, packing, ctn, plate, driverId, flags, orig }] } }
     d.bkDrivers = d.bkDrivers || [];        // [{ id, name, phone, idCard }]
     d.bkConfig = { ...DEFAULT_BK_CONFIG, ...(d.bkConfig || {}) };
+    d.sglMaster = d.sglMaster || [];        // Tracking SGL: [{ id, type: 'driver', name, phone } | { id, type: 'truck', plate }] (ซิงก์ให้ทั้งทีม)
     d.sglRows = d.sglRows || [];            // Tracking SGL: 1 แถว = รถ 1 คัน 1 รอบ (ซิงก์ให้ทั้งทีม)
     d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
     if (!d.settings.syncUrl) d.settings.syncUrl = DEFAULT_SETTINGS.syncUrl;   // ค่าที่เคยบันทึกเป็นว่างไว้ → ใช้ URL ที่ฝังไว้
