@@ -1247,7 +1247,7 @@
       // แถวข้อมูล: คันที่ใส่ทะเบียน/คนขับ/เส้นทางแล้ว "ล็อก" ไว้ตามเดิม (row.grp) กันทะเบียนสลับคันเมื่อจัดใหม่
       //            แถวที่ยังไม่ล็อก จัดให้รวม CTN ได้ 12 พอดีมากคันที่สุด (สลับลำดับได้ ไม่แบ่ง HAWB) คันเศษอยู่ท้าย
       const data = idxs.filter((i) => !d.rows[i].plan);
-      const assigned = (r) => !!(r.plate || r.driverId || r.route);
+      const assigned = (r) => !!(r.plate || r.driverId || (r.route && !r.routeAuto));
       // ตารางที่ใส่ทะเบียนไว้ก่อนมีการล็อก: คงกลุ่มตามวิธีจัดเดิม (เรียงตามลำดับ) ของคันที่ใส่ไว้แล้ว
       const old = data.filter((i) => !d.rows[i].grp);
       if (old.some((i) => assigned(d.rows[i]))) {
@@ -1272,7 +1272,8 @@
       t.gi = gi;
       const pick = (k) => { const r = t.idx.map((i) => d.rows[i]).find((x) => x[k]); return r ? r[k] : ''; };
       const plate = pick('plate'), driverId = pick('driverId'), seal = pick('seal'), route = pick('route'), tid = pick('tid');
-      t.idx.forEach((i) => { const r = d.rows[i]; r.plate = plate; r.driverId = driverId; r.seal = seal; r.route = route; r.tid = tid; });
+      const auto = !!(t.idx.map((i) => d.rows[i]).find((x) => x.route) || {}).routeAuto;
+      t.idx.forEach((i) => { const r = d.rows[i]; r.plate = plate; r.driverId = driverId; r.seal = seal; r.route = route; r.tid = tid; if (auto) r.routeAuto = true; else delete r.routeAuto; });
       t.plate = plate; t.driverId = driverId; t.seal = seal; t.route = route; t.tid = tid;
     });
     return trucks;
@@ -1282,9 +1283,16 @@
   function bkLock(d, truck) {
     const rows = truck.idx.map((i) => d.rows[i]);
     if (rows.some((r) => r.plan)) return;
-    const on = rows.some((r) => r.plate || r.driverId || r.route);
+    const on = rows.some((r) => r.plate || r.driverId || (r.route && !r.routeAuto) || r.imgGrp);
     const g = on ? ((rows.find((r) => r.grp) || {}).grp || uid('g')) : '';
     rows.forEach((r) => { r.grp = g; });
+  }
+
+  // ข้อความรถ/คนขับจากภาพที่ไม่พบในฐานข้อมูล (แสดงเฉพาะตอนช่องยังว่าง ไม่ออกในไฟล์ส่งออก)
+  function bkImgHint(d, truck, field, value) {
+    if (value) return '';
+    const text = truck.idx.map((i) => d.rows[i][field]).find(Boolean);
+    return text ? `<div class="bk-imghint" title="อ่านจากภาพ แต่ไม่พบในฐานข้อมูล — เลือกเอง หรือเพิ่มในกล่องฐานข้อมูลก่อน (ข้อความจากภาพอาจอ่านเพี้ยน ตรวจกับภาพ)">ในภาพ: ${esc(text)}</div>` : '';
   }
 
   const FLAG_TIP = {
@@ -1301,6 +1309,7 @@
   // keepMgr: ไม่วาดกล่องฐานข้อมูลคนขับใหม่ (กันเคอร์เซอร์หลุดตอนพิมพ์ข้อมูลคนขับข้ามช่อง)
   function renderBooking(opts) {
     fillImportOwner();
+    fillImportRoute();
     const d = bkDraft(), box = $('bk-body');
     const mgr = () => { if (!(opts && opts.keepMgr)) renderBkManager(); };
     if (!d.rows.length) {
@@ -1354,9 +1363,9 @@
         if (k === 0) {
           const cls = t.status === 'full' ? 'ok' : t.status === 'over' ? 'bad' : t.status === 'plan' ? 'plan' : 'part';
           const sumTxt = `รวม ${t.total} CTN`;
-          body += `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-plate-list" data-bk-plate="${t.gi}" value="${esc(t.plate)}" placeholder="ทะเบียน…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">` +
+          body += `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-plate-list" data-bk-plate="${t.gi}" value="${esc(t.plate)}" placeholder="ทะเบียน…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">${bkImgHint(d, t, 'imgPlate', t.plate)}` +
             `<div class="bk-prov">${esc(db.bkConfig.province)}</div>${t.status === 'plan' ? '' : `<div class="bk-sum ${cls}" title="${t.status === 'full' ? 'ครบ 12 CTN' : t.status === 'over' ? 'เกิน 12 CTN (แถวเดียวเกินความจุ)' : 'ยังไม่ครบ 12 CTN'}">${sumTxt}</div>`}</td>` +
-            `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-driver-list" data-bk-driver="${t.gi}" value="${esc(driverLabelOf(t.driverId))}" placeholder="คนขับ…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ"></td>` +
+            `<td class="bk-c" rowspan="${span}"><input class="bk-combo" list="bk-driver-list" data-bk-driver="${t.gi}" value="${esc(driverLabelOf(t.driverId))}" placeholder="คนขับ…" autocomplete="off" title="พิมพ์ค้นหาหรือเลือกจากรายการ">${bkImgHint(d, t, 'imgDriver', t.driverId)}</td>` +
             `<td class="bk-c mono" rowspan="${span}">${dv ? esc(dv.phone || '') : ''}</td><td class="bk-c mono" rowspan="${span}">${dv ? esc(bkIdFmt(dv.idCard)) : ''}</td>` +
             `<td class="bk-c" rowspan="${span}">${routeSelect(t)}</td>`;
         }
@@ -1480,7 +1489,7 @@
     if (t.dataset.bkRoute != null) {   // เส้นทางต่อคัน (อ้างอิงฐานข้อมูลเส้นทาง) — ใช้ตอนส่ง Tracking
       const truck = bkTrucks(d)[+t.dataset.bkRoute];
       if (!truck) return;
-      truck.idx.forEach((i) => { d.rows[i].route = t.value; });
+      truck.idx.forEach((i) => { d.rows[i].route = t.value; delete d.rows[i].routeAuto; });   // เลือกเองรายคัน = ล็อกกลุ่ม
       bkLock(d, truck);
       if (t.value) db.bkConfig.lastRouteId = t.value;
       bkSave(); bkSaveCfg(); renderBooking();
@@ -1531,7 +1540,7 @@
       // คันที่ล็อกไว้เพราะการแทรกแถวเท่านั้น (ยังไม่ใส่ทะเบียน/คนขับ/เส้นทาง): ลบแถวแล้วไม่เหลือแถวว่างที่เติมเอง → ปลดล็อกให้กลับไปจัดอัตโนมัติ
       if (gone && gone.grp) {
         const mates = d.rows.filter((r) => r.grp === gone.grp);
-        if (mates.every((r) => !r.plate && !r.driverId && !r.route && r.hawb)) mates.forEach((r) => { r.grp = ''; });
+        if (mates.every((r) => !r.plate && !r.driverId && (!r.route || r.routeAuto) && !r.imgGrp && r.hawb)) mates.forEach((r) => { r.grp = ''; });
       }
       bkSave(); renderBooking(); return;
     }
@@ -1782,6 +1791,41 @@
     sel.innerHTML = '<option value="">— เลือกงานคุณก่อนนำเข้า —</option>' + (db.bkConfig.owners || []).map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('');
   }
   $('bk-imp-owner').addEventListener('change', (e) => { db.bkConfig.lastOwner = e.target.value; bkSaveCfg(); e.target.classList.remove('need'); });
+  // เส้นทางวิ่งของภาพ: ต้องเลือกก่อนทุกครั้ง (ไม่จำค่าครั้งก่อน กันภาพถัดไปได้เส้นทางเดิมโดยไม่ตั้งใจ) · วาดใหม่ระหว่างเลือกค่ายังอยู่
+  function fillImportRoute() {
+    const sel = $('bk-imp-route'), cur = sel.value, routes = completeRoutes();
+    sel.innerHTML = `<option value="">${routes.length ? '— เลือกเส้นทางก่อนนำเข้า —' : '— ยังไม่มีเส้นทาง สร้างที่แท็บเส้นทาง —'}</option>` +
+      routes.map((r) => `<option value="${esc(r.id)}"${r.id === cur ? ' selected' : ''}>${esc(r.pattern)}</option>`).join('');
+  }
+  $('bk-imp-route').addEventListener('change', (e) => e.target.classList.remove('need'));
+
+  // ภาพแผนที่จัดคันแล้ว: ล็อกแถวให้อยู่คันเดียวกับในภาพ แล้วใส่ทะเบียน/คนขับเฉพาะที่พบในฐานข้อมูล
+  // ที่ไม่พบปล่อยว่าง และจำข้อความจากภาพไว้แสดงใต้ช่อง (imgPlate/imgDriver) ให้ใส่เองได้ถูกคน
+  function bkApplyImageTrucks(res, newRows, planRows, used, route) {
+    const groups = new Map();
+    res.rows.forEach((r, i) => {
+      const k = r.truck != null ? r.truck : 'x' + i;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(newRows[i]);
+    });
+    const count = { trucks: groups.size, plates: 0, drivers: 0 };
+    const plates = bkPlateChoices();
+    for (const [k, rows] of groups) {
+      const seen = res.trucks[k] || { plate: '', name: '' };
+      const plate = Booking.matchPlate(seen.plate, plates);
+      const drv = Booking.matchDriver(seen.name, db.bkDrivers);
+      if (plate) count.plates++;
+      if (drv) count.drivers++;
+      // รถแผนที่รอ HAWB: ใช้คันที่ทะเบียนตรงกันก่อน ไม่มีจึงใช้คันที่ยังไม่ใส่ทะเบียน · ค่าที่ใส่ไว้ในรถแผนคงเดิม
+      const ph = (plate && planRows.find((p) => !used.has(p) && p.plate === plate)) || planRows.find((p) => !used.has(p) && !p.plate) || null;
+      if (ph) used.add(ph);
+      const set = { plate: (ph && ph.plate) || plate, driverId: (ph && ph.driverId) || (drv ? drv.id : ''), seal: (ph && ph.seal) || '', route, tid: (ph && ph.tid) || '', grp: uid('g'), imgGrp: true };   // imgGrp = กลุ่มคันตามภาพ ไม่ให้ระบบจัดใหม่
+      const hintPlate = set.plate ? '' : String(seen.plate || '').trim();
+      const hintDriver = set.driverId ? '' : String(seen.name || '').trim();
+      rows.forEach((r) => Object.assign(r, set, { imgPlate: hintPlate, imgDriver: hintDriver }));
+    }
+    return count;
+  }
 
   async function bkImport(file) {
     if (!file || !/^image\//.test(file.type)) return toast('เลือกไฟล์ภาพ (PNG / JPG)', true);
@@ -1790,6 +1834,12 @@
       $('bk-imp-owner').classList.add('need'); $('bk-imp-owner').focus();
       prog.textContent = 'เลือก "งานคุณ" ก่อนนำเข้าภาพ';
       return toast('เลือกงานคุณก่อนนำเข้าภาพ', true);
+    }
+    const route = $('bk-imp-route').value;
+    if (!route) {
+      $('bk-imp-route').classList.add('need'); $('bk-imp-route').focus();
+      prog.textContent = 'เลือก "เส้นทางวิ่ง" ก่อนนำเข้าภาพ';
+      return toast('เลือกเส้นทางวิ่งก่อนนำเข้าภาพ', true);
     }
     drop.classList.add('busy');
     try {
@@ -1801,14 +1851,16 @@
       const mine = d.rows.filter((r) => r.owner === owner && !r.plan).length;
       // นำเข้างานคุณเดิมซ้ำ = แทนที่เฉพาะของงานคุณนั้น งานคุณอื่นในวันเดียวกันไม่ถูกแตะ (รถแผนที่ยังว่างยังอยู่)
       if (mine && !confirm(`${owner} มีรายการของวันที่ ${thDate(bkDate)} อยู่แล้ว ${mine} แถว — แทนที่ด้วยภาพนี้ (${res.rows.length} แถว)?\n(งานคุณอื่นในวันเดียวกันไม่ถูกแตะ)`)) { prog.textContent = 'ยกเลิกการนำเข้า'; return; }
-      const newRows = res.rows.map((r) => ({ hawb: r.hawb, packing: r.packing, ctn: r.ctn, owner, plate: '', driverId: '', seal: '', route: '', tid: '', flags: r.flags, orig: r.orig }));
-      // HAWB เข้ามาเติมในรถแผนตามลำดับ: คันที่ k ของตารางจอง ← รถแผนลำดับที่ k (ทะเบียน/คนขับ/เลขซิล/เส้นทางคงเดิม) · รถแผนที่เหลือยังคงรอ HAWB
+      const newRows = res.rows.map((r) => ({ hawb: r.hawb, packing: r.packing, ctn: r.ctn, owner, plate: '', driverId: '', seal: '', route, routeAuto: true, tid: '', flags: r.flags, orig: r.orig }));
       const used = new Set();
-      Booking.groupTrucks(newRows).forEach((g, k) => {
-        const ph = planRows[k];
+      const fit = planRows.filter((ph) => !ph.route || ph.route === route);   // รถแผนของเส้นทางอื่นยังรอ HAWB ของเส้นทางนั้น
+      const found = res.trucks ? bkApplyImageTrucks(res, newRows, fit, used, route) : null;
+      // HAWB เข้ามาเติมในรถแผนตามลำดับ: คันที่ k ของตารางจอง ← รถแผนลำดับที่ k (ทะเบียน/คนขับ/เลขซิล/เส้นทางคงเดิม) · รถแผนที่เหลือยังคงรอ HAWB
+      if (!found) Booking.groupTrucks(newRows).forEach((g, k) => {
+        const ph = fit[k];
         if (!ph) return;
         const grp = ph.plate || ph.driverId || ph.route ? (ph.tid || uid('g')) : '';   // รถแผนที่ใส่ข้อมูลไว้แล้ว → ล็อกกลุ่มแถวนี้กับรถคันนั้น
-        g.idx.forEach((i) => Object.assign(newRows[i], { plate: ph.plate || '', driverId: ph.driverId || '', seal: ph.seal || '', route: ph.route || '', tid: ph.tid || '', grp }));
+        g.idx.forEach((i) => Object.assign(newRows[i], { plate: ph.plate || '', driverId: ph.driverId || '', seal: ph.seal || '', route: ph.route || route, tid: ph.tid || '', grp }));
         used.add(ph);
       });
       const matched = used.size;
@@ -1818,7 +1870,11 @@
       bkImageUrl = URL.createObjectURL(file);
       await bkSave();
       const bad = res.rows.reduce((n, r) => n + Object.values(r.flags).filter((f) => f !== 'ok').length, 0);
-      prog.textContent = `${owner}: อ่านได้ ${res.rows.length} แถว${matched ? ` · เติมเข้ารถแผน ${matched} คัน` : ''}${bad ? ` · มี ${bad} ช่องที่ต้องตรวจกับภาพ (ไฮไลต์สี)` : ' · ไม่พบช่องน่าสงสัย แต่ยังควรตรวจกับภาพต้นฉบับ'}`;
+      const info = found ? ` · จัดคันตามภาพ ${found.trucks} คัน · พบในฐานข้อมูล: ทะเบียน ${found.plates}/${found.trucks} คนขับ ${found.drivers}/${found.trucks} (ช่องว่าง = ไม่พบ ใส่เอง)`
+        : res.truckError ? ` · อ่านทะเบียน/คนขับจากภาพไม่ได้ (${res.truckError}) ใส่เอง` : '';
+      const noHeader = res.hasHeader ? '' : ' · ⚠ ไม่พบหัวตาราง จึงเดาคอลัมน์ — ตรวจว่า HAWB กับ PACKING NO. ไม่สลับกัน';
+      prog.textContent = `${owner}: อ่านได้ ${res.rows.length} แถว${info}${noHeader}${matched ? ` · เติมเข้ารถแผน ${matched} คัน` : ''}${bad ? ` · มี ${bad} ช่องที่ต้องตรวจกับภาพ (ไฮไลต์สี)` : ' · ไม่พบช่องน่าสงสัย แต่ยังควรตรวจกับภาพต้นฉบับ'}`;
+      $('bk-imp-route').value = '';   // ภาพถัดไปต้องเลือกเส้นทางใหม่
       renderBooking();
       toast(`นำเข้า ${res.rows.length} แถว (${owner})`);
     } catch (err) {

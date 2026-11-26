@@ -101,7 +101,57 @@
       await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
     }
     const rows = Booking.finalize(parsed.rows);
-    return { rows, hasHeader: parsed.hasHeader, refined: targets.length };
+    // ภาพแผนที่จัดคันแล้ว (มีหัวคอลัมน์ Truck/Driver) → อ่านรถ/คนขับของแต่ละคันตามเส้นตาราง
+    const h = parsed.header;
+    let trucks = null, truckError = '';
+    if (h && (h.truck != null || h.driver != null) && typeof Sgl !== 'undefined') {
+      try { trucks = await readTrucks(file, h, rows); if (!trucks) truckError = 'หาเส้นตารางช่องรถ/คนขับไม่เจอ'; }
+      catch (e) { truckError = e.message || String(e); }
+    }
+    return { rows, hasHeader: parsed.hasHeader, refined: targets.length, trucks, truckError };
+  }
+
+  // 1 ช่วงเส้นแนวนอนเต็มตาราง = 1 คัน (เส้นประคั่น HAWB ในคันเดียวกันไม่นับ) · ผูกแถวข้อมูลด้วยตำแหน่งแนวตั้ง (rows[i].truck = ลำดับคัน)
+  // คืน [{ plate, name }] ตามข้อความในภาพ (ช่อง Tel/ID card ไม่อ่าน — ใช้ข้อมูลจากฐานข้อมูลคนขับ)
+  async function readTrucks(file, header, rows) {
+    const R = await openGrid(file);
+    const { grid, scale } = R;
+    const colAt = (x) => (x == null ? -1 : grid.cols.findIndex(([a, b]) => x >= a * scale && x <= b * scale));
+    const totalCol = colAt(header.total);
+    if (totalCol < 0) return null;
+    const cDriver = colAt(header.driver);
+    // ช่อง "Truck" กินสองคอลัมน์ (ทะเบียน + จังหวัด) → ทะเบียนคือคอลัมน์ถัดจาก Total
+    const cPlate = totalCol + 1 < grid.cols.length && (header.truck != null || cDriver > totalCol + 1) ? totalCol + 1 : -1;
+    const groups = [];
+    rows.forEach((row) => {
+      const b = row.box && (row.box.hawb || row.box.packing);
+      if (!b) return;
+      const y = (b.y0 + b.y1) / 2;
+      const g = grid.rows.findIndex(([a, z]) => y >= a * scale && y <= z * scale);
+      if (g < 0) return;
+      let k = groups.indexOf(g);
+      if (k < 0) k = groups.push(g) - 1;
+      row.truck = k;
+    });
+    if (!groups.length) return null;
+    const plateOk = (t) => /\d{1,3}\s*-\s*\d{3,4}/.test(t);
+    const out = [];
+    for (let k = 0; k < groups.length; k++) {
+      onStatus(`กำลังอ่านรถ/คนขับ ${k + 1}/${groups.length} คัน…`);
+      const r = groups[k], seen = { plate: '', name: '' };
+      if (cPlate >= 0 && cPlate !== cDriver) {
+        const cell = R.cellCanvas(r, cPlate);
+        if (cell) {
+          seen.plate = await R.read(await getWorker(), cell, '7', '0123456789-');
+          if (!plateOk(seen.plate)) seen.plate = (await R.readBest(cell, '7')).text;   // ทะเบียนที่มีตัวอักษรไทย
+        }
+      }
+      const nameCell = cDriver >= 0 ? R.cellCanvas(r, cDriver) : null;
+      if (nameCell) seen.name = (await R.readBest(nameCell, '7')).text.replace(/\s+/g, ' ').trim();
+      out.push(seen);
+    }
+    await (await getWorker()).setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+    return out;
   }
 
   // ---------- อ่านตารางทีละช่องตามเส้นตาราง (แผน Tracking SGL: ภาษาไทย + ช่องหลายบรรทัด) ----------
@@ -118,10 +168,8 @@
     return thaiPromise;
   }
 
-  // คืน { table: [[ข้อความของช่อง]] } · แถวแรกของตาราง = หัวตาราง
-  async function recognizeGrid(file, statusCb) {
-    onStatus = statusCb || (() => {});
-    onStatus('กำลังเตรียมภาพ…');
+  // เปิดภาพเป็นตารางตามเส้น: คืนพิกัดเส้น + ตัวช่วยตัดช่อง/อ่านช่อง (พิกัดคูณ scale = พิกัดเดียวกับ prepareCanvas)
+  async function openGrid(file) {
     const bmp = await createImageBitmap(file);
     let scale = Math.min(4, Math.max(1, TARGET_W / bmp.width));
     if (bmp.width * scale * bmp.height * scale > MAX_PIXELS) scale = Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height));
@@ -196,6 +244,14 @@
       const joined = parts.join(' '), flat = (x) => x.replace(/\s/g, '');
       return flat(joined) === flat(text) ? joined : text;
     };
+    return { grid, scale, cellCanvas, read, readBest, restoreSpaces, thai, eng };
+  }
+
+  // คืน { table: [[ข้อความของช่อง]] } · แถวแรกของตาราง = หัวตาราง
+  async function recognizeGrid(file, statusCb) {
+    onStatus = statusCb || (() => {});
+    onStatus('กำลังเตรียมภาพ…');
+    const { grid, scale, cellCanvas, read, readBest, restoreSpaces, thai, eng } = await openGrid(file);
 
     const table = [], confs = [];
     let col = {};

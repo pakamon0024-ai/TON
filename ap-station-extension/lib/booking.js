@@ -26,13 +26,17 @@
   // lines = [{ words: [{ text, conf, x0, y0, x1, y1 }] }] (เรียงตามบรรทัดบนลงล่าง)
   function parseLines(lines) {
     // ชื่อหัวคอลัมน์ที่ลูกค้าใช้ต่างกัน: HAWB = WAYBILL_NUMBER · CTN = PALLET (ตัวเดียวกัน) · PACKING NO. = INV NO.
-    const RE_HAWB = /^(hawb|waybill)/i, RE_CTN = /^(ctns?|pallets?)$/i, RE_PACK = /^(packing|inv(oice)?)\b/i;
-    const hdrIdx = lines.findIndex((l) => l.words.some((w) => RE_CTN.test(w.text)) && l.words.some((w) => RE_HAWB.test(w.text) || RE_PACK.test(w.text)));
-    let cols = null;
+    const RE_HAWB = /^(hawb|waybill)/i, RE_CTN = /^(ctns?|pallets?)$/i, RE_PACK = /^(packing|inv(oice)?\b)/i;   // OCR อาจอ่านติดกันเป็น PACKINGNO.
+    const RE_TOTAL = /^total$/i;   // ภาพแผนที่ทำเสร็จแล้ว (แบบเดียวกับที่ระบบส่งออก) ใช้ "Total" แทน CTN
+    const hdrIdx = lines.findIndex((l) => l.words.some((w) => RE_CTN.test(w.text) || RE_TOTAL.test(w.text)) && l.words.some((w) => RE_HAWB.test(w.text) || RE_PACK.test(w.text)));
+    let cols = null, header = null;
     if (hdrIdx >= 0) {
       const ws = lines[hdrIdx].words;
       const pick = (re) => ws.find((w) => re.test(w.text));
-      const h = pick(RE_HAWB), c = pick(RE_CTN), p = pick(RE_PACK);
+      const h = pick(RE_HAWB), c = pick(RE_CTN) || pick(RE_TOTAL), p = pick(RE_PACK);
+      // ตำแหน่งหัวคอลัมน์รถ/คนขับ (ถ้ามี) = ภาพแผนที่จัดคันแล้ว → อ่านทะเบียน/คนขับตามเส้นตารางต่อ
+      const at = (re) => { const w = pick(re); return w ? cx(w) : null; };
+      if (c) header = { total: cx(c), truck: at(/^t\w{1,2}ck$/i), driver: at(/^driver/i) };
       // หัวคอลัมน์ที่ OCR แยกเป็น 2 คำ ("PACKING"+"NO." / "WAYBILL_"+"NUMBER") → ใช้กึ่งกลางของทั้งสองคำรวมกัน
       const nextOf = (w, re) => w && ws.find((x) => x !== w && re.test(x.text) && x.x0 >= w.x1 - 2 && x.x0 - w.x1 < Math.max(40, w.x1 - w.x0));
       const hNext = nextOf(h, /^(number|no\.?|#)$/i), pNext = nextOf(p, /^(no\.?|number)$/i);
@@ -79,7 +83,7 @@
         flags: {}, orig: {}
       });
     }
-    return { rows, hasHeader: !!cols };
+    return { rows, hasHeader: !!cols, header: cols ? header : null };
   }
 
   // ช่องไหนควรอ่านซ้ำ (ครอบตัดช่องเดียวแล้ว OCR เฉพาะตัวเลข): ความเชื่อมั่นต่ำหรือรูปแบบผิด
@@ -129,11 +133,19 @@
   }
 
   // เลขเรียงกัน (+1) ในตารางจอง: ถ้าแถวก่อน/หลังต่อเนื่องกันพอดี (ห่าง 2) แต่แถวกลางไม่ใช่ → แก้เป็นค่าตรงกลาง
+  // แก้เฉพาะเมื่อค่าที่อ่านได้น่าสงสัยจริง (อ่านไม่มั่นใจ/อ่านซ้ำไม่ตรง/รูปแบบผิด) และต่างจากค่าตามลำดับไม่เกิน 2 หลัก (ลักษณะอ่านเลขผิด)
+  // ตารางที่เลขไม่เรียงจริง (เช่น แทรกเลขชุดอื่นเข้ามา) ต้องคงเลขตามภาพ ห้ามเขียนทับ
+  const digitDiff = (a, b) => (a.length !== b.length ? Math.abs(a.length - b.length) : [...a].filter((ch, k) => ch !== b[k]).length);
   function repairSequence(rows, f) {
     const num = (r) => (/^\d{6,15}$/.test(r[f] || '') ? Number(r[f]) : null);
     for (let i = 1; i < rows.length - 1; i++) {
       const p = num(rows[i - 1]), n = num(rows[i + 1]), v = num(rows[i]);
       if (p == null || n == null || n - p !== 2 || v === p + 1) continue;
+      const cur = String(rows[i][f] || ''), want = String(p + 1);
+      if (v != null && cur.length === want.length) {
+        const sure = (rows[i].conf ? rows[i].conf[f] >= CONF_REFINE : false) && !(rows[i].conflict && rows[i].conflict[f]);
+        if (sure || digitDiff(cur, want) > 2) continue;
+      }
       rows[i].orig[f] = rows[i][f]; rows[i][f] = String(p + 1); rows[i].flags[f] = 'fixed';
     }
   }
@@ -282,7 +294,48 @@
     return [...head, ...tailTrucks];
   }
 
-  const api = { CAP, parseLines, parseCtn, refineTargets, applyRefine, voteText, finalize, groupTrucks, groupSequential, digitsOf };
+  // ---------- จับคู่ทะเบียน/คนขับจากภาพกับฐานข้อมูล (ไม่แน่ใจ = ไม่ใส่ ให้ผู้ใช้เลือกเอง) ----------
+  const plain = (s) => String(s || '').replace(/[^0-9A-Za-zก-๙]/g, '').toLowerCase();
+  const plateNum = (s) => { const m = String(s || '').match(/(\d{1,3})\s*[-–—]\s*(\d{3,4})(?!\d)/); return m ? m[1] + '-' + m[2] : ''; };
+  // ทะเบียนต้องตรงทุกตัว (ต่างหลักเดียว = รถคนละคัน) · ชื่อในฐานข้อมูลอาจมีจังหวัดต่อท้าย จึงเทียบที่ชุดตัวเลขด้วย
+  function matchPlate(text, choices) {
+    const n = plain(text), num = plateNum(text);
+    if (!n) return '';
+    const exact = choices.find((c) => plain(c) === n);
+    if (exact) return exact;
+    if (!num) return '';
+    const hits = choices.filter((c) => plateNum(c) === num);
+    return hits.length && new Set(hits.map(plain)).size === 1 ? hits[0] : '';
+  }
+  // ชื่อสำหรับเทียบ: ตัดคำนำหน้า ช่องว่าง และวรรณยุกต์ (OCR ภาษาไทยพลาดตรงนี้บ่อย)
+  const nameKey = (s) => String(s || '').replace(/ํา/g, 'ำ').replace(/^\s*(นางสาว|นาง|นาย|น\.ส\.)/, '').replace(/[^A-Za-zก-๙]/g, '').replace(/[\u0E47-\u0E4E]/g, '').toLowerCase();
+  function distance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // จับคู่คนขับด้วยชื่ออย่างเดียว (เบอร์โทร/เลขบัตรดึงจากฐานข้อมูลของคนที่จับคู่ได้ ไม่อ่านจากภาพ)
+  // ชื่อตรง → ชื่อต่างเล็กน้อยและใกล้เคียงอยู่คนเดียว · ชื่อซ้ำที่เบอร์/เลขบัตรต่างกัน = ไม่รู้ว่าคนไหน → null
+  function matchDriver(name, drivers) {
+    const list = (drivers || []).filter((d) => d && d.name);
+    const key = nameKey(name);
+    if (key.length < 4) return null;
+    const digits = (s) => String(s || '').replace(/\D/g, '');
+    const same = (hits) => (new Set(hits.map((d) => digits(d.phone) + '|' + digits(d.idCard))).size === 1 ? hits[0] : null);
+    const exact = list.filter((d) => nameKey(d.name) === key);
+    if (exact.length) return same(exact);
+    if (key.length < 8) return null;
+    const near = list.map((d) => ({ d, k: nameKey(d.name), n: distance(key, nameKey(d.name)) })).sort((a, b) => a.n - b.n);
+    if (!near.length || near[0].n > 2) return null;
+    if (near.some((x) => x.k !== near[0].k && x.n <= near[0].n + 1)) return null;   // มีอีกคนชื่อใกล้พอ ๆ กัน
+    return same(near.filter((x) => x.k === near[0].k).map((x) => x.d));
+  }
+
+  const api = { matchPlate, matchDriver, CAP, parseLines, parseCtn, refineTargets, applyRefine, voteText, finalize, groupTrucks, groupSequential, digitsOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Booking = api;
 })(this);
