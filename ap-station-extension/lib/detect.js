@@ -65,11 +65,13 @@
   // pos = { lat, lng, time (ISO) }. แก้ trip ตรง ๆ และคืนเหตุการณ์ล่าสุด (ถ้ามี) หรือ null
   function applyPosition(trip, stations, pos) {
     if (!pos || !(Date.parse(pos.time) > 0)) return null;
+    // ตำแหน่งที่จำไว้เป็นของทะเบียนอื่น (มีการแก้ทะเบียนเที่ยวนี้) → เริ่มนับใหม่ ไม่ลากเส้นจากรถคันเก่าไปคันใหม่
+    if (trip.lastPos && trip.lastPos.plate && trip.lastPos.plate !== trip.plate) { delete trip.lastPos; delete trip.lastGpsAt; delete trip.pending; }
     // ข้ามเฉพาะตำแหน่งที่เก่ากว่าเดิม; ตำแหน่งเวลาเดิมนับเป็นการยืนยันได้ เพราะรถจอดนิ่งจะมีเวลาพิกัดไม่เปลี่ยน
     if (trip.lastGpsAt && Date.parse(pos.time) < Date.parse(trip.lastGpsAt)) return null;
     const prev = trip.lastPos && Date.parse(trip.lastPos.time) > 0 ? trip.lastPos : null;
     trip.lastGpsAt = pos.time;
-    trip.lastPos = { lat: pos.lat, lng: pos.lng, speed: pos.speed || 0, time: pos.time };
+    trip.lastPos = { lat: pos.lat, lng: pos.lng, speed: pos.speed || 0, time: pos.time, plate: trip.plate };
 
     const pickup = stations.find((s) => s.id === trip.pickupStationId);
     const delivery = stations.find((s) => s.id === trip.deliveryStationId);

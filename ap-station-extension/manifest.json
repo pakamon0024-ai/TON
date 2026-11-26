@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AP บันทึกเวลาออกสถานี",
   "short_name": "AP Station",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "ตรวจจับเวลาเข้า-ออกสถานีจาก GPS แล้วแสดงงานรอกรอกใน Carrier Connect (บ. เอ.พี. ทรานสปอร์ต เซ็นเตอร์)",
   "permissions": [
     "storage",

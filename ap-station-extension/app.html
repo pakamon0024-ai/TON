@@ -278,6 +278,13 @@
 
   <dialog id="edit-dlg" style="border:1px solid #ccc;border-radius:10px;padding:18px;max-width:420px;width:92%">
     <h2 id="edit-title" style="margin-top:0"></h2>
+    <label>ทะเบียนรถ <input type="text" id="edit-plate" list="edit-plate-list" autocomplete="off" placeholder="พิมพ์หรือเลือก"></label>
+    <label>ชื่อคนขับ <input type="text" id="edit-driver" list="edit-driver-list" autocomplete="off" placeholder="พิมพ์หรือเลือก (เว้นว่างได้)"></label>
+    <datalist id="edit-plate-list"></datalist><datalist id="edit-driver-list"></datalist>
+    <div class="notice warn" id="edit-reset-row" hidden>
+      <label class="edit-check"><input type="checkbox" id="edit-reset"> <span><b>ล้างเวลา GPS ของรถคันเดิม</b> แล้วเริ่มติดตามคันใหม่</span></label>
+      <div class="muted">ติ๊กเมื่อใส่ทะเบียนผิดมาตั้งแต่แรก (เวลาที่ได้เป็นของรถคนอื่น) · ไม่ติ๊กเมื่อเปลี่ยนรถกลางทาง (เก็บเวลาเดิมไว้) · เวลาที่กรอกเองไม่ถูกล้าง · GPS ไม่ลงย้อนหลังให้คันใหม่</div>
+    </div>
     <label>สถานะ <select id="edit-status"></select></label>
     <p class="muted" style="margin:8px 0 4px">เวลาเข้า-ออก (เว้นว่าง = ไม่มี)</p>
     <label>เข้าจุดรับ <input type="datetime-local" id="edit-pick_in"></label>

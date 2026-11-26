@@ -138,12 +138,47 @@
   const EVENT_TYPES = ['pick_in', 'pick_out', 'del_in', 'del_out'];
   const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   let editingKey = null;
+  const fromGps = (e) => e.source === 'gps' || e.source === 'gps-path';
+
+  // ทะเบียน/คนขับที่เลือกได้ในหน้าต่างแก้ไข · เที่ยว Tracking SGL ใช้ฐานข้อมูลรถ/คนขับของเมนูนั้น
+  const sglDriverList = () => db.sglMaster.filter((x) => x.type === 'driver' && x.name);
+  function editPlates() {
+    const seen = new Map();
+    for (const p of [...bkPlateChoices(), ...db.sglMaster.filter((x) => x.type === 'truck').map((x) => x.plate)]) if (p && !seen.has(bkNorm(p))) seen.set(bkNorm(p), p);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, 'th'));
+  }
+  function editDrivers(t) {
+    const list = t.sgl ? sglDriverList().map((x) => x.name) : db.bkDrivers.map((x) => x.name);
+    return [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
+  }
+  // เปลี่ยนรถ และเที่ยวมีเวลาจาก GPS อยู่ → ให้ผู้ใช้เลือกว่าจะล้างเวลาของคันเดิมไหม
+  function updateResetRow() {
+    const t = db.trips.find((x) => x.key === editingKey);
+    const v = $('edit-plate').value.trim();
+    const show = !!(t && v && bkNorm(v) !== bkNorm(t.plate) && (t.events || []).some(fromGps));
+    $('edit-reset-row').hidden = !show;
+    if (!show) $('edit-reset').checked = false;
+  }
+  ['edit-plate', 'edit-driver'].forEach((id) => {
+    // datalist แสดงเฉพาะตัวที่ตรงกับข้อความในช่อง จึงล้างชั่วคราวตอนคลิกให้เห็นรายการครบ · ไม่ได้เลือกอะไรก็คืนค่าเดิม
+    $(id).addEventListener('focus', (e) => { e.target.dataset.prev = e.target.value; e.target.value = ''; });
+    $(id).addEventListener('input', (e) => { e.target.dataset.typed = '1'; updateResetRow(); });
+    $(id).addEventListener('blur', (e) => { const el = e.target; if (el.value === '' && !el.dataset.typed) el.value = el.dataset.prev || ''; delete el.dataset.typed; updateResetRow(); });
+    $(id).addEventListener('change', updateResetRow);
+  });
 
   function openEdit(key) {
     const t = db.trips.find((x) => x.key === key);
     if (!t) return;
     editingKey = key;
     $('edit-title').textContent = `แก้ไขเที่ยว ${t.plate}`;
+    $('edit-plate').value = t.plate || '';
+    $('edit-driver').value = t.driver || '';
+    delete $('edit-plate').dataset.typed; delete $('edit-driver').dataset.typed;
+    $('edit-plate-list').innerHTML = editPlates().map((p) => `<option value="${esc(p)}"></option>`).join('');
+    $('edit-driver-list').innerHTML = editDrivers(t).map((p) => `<option value="${esc(p)}"></option>`).join('');
+    $('edit-reset').checked = false;
+    $('edit-reset-row').hidden = true;
     $('edit-status').innerHTML = Object.entries(EDIT_STATUS).map(([k, v]) => `<option value="${k}"${k === t.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
     for (const type of EVENT_TYPES) {
       const ev = (t.events || []).find((e) => e.type === type);
@@ -161,6 +196,25 @@
       if (v && !(Date.parse(v) > 0)) return toast('รูปแบบเวลาไม่ถูกต้อง', true);
       times[type] = v ? new Date(v).toISOString() : '';
     }
+    // ทะเบียน/คนขับ
+    let plate = $('edit-plate').value.trim();
+    if (!plate) return toast('ใส่ทะเบียนรถ', true);
+    const known = editPlates().find((p) => bkNorm(p) === bkNorm(plate));   // ตรงทั้งคำเท่านั้น → ใช้ตัวสะกดในระบบ
+    const plateChanged = bkNorm(plate) !== bkNorm(t.plate);
+    plate = plateChanged ? known || plate : t.plate;
+    let driver = $('edit-driver').value.trim();
+    const driverChanged = driver !== (t.driver || '');
+    const sglRow = t.sgl ? db.sglRows.find((r) => r.id === t.sgl.rowId) : null;
+    let sglDriverId = null;
+    if (sglRow && driverChanged) {
+      // แบบฟอร์ม SGL ดึงชื่อ+เบอร์จากฐานข้อมูลคนขับของเมนู จึงต้องเป็นชื่อที่มีในฐาน
+      const hit = driver ? sglDriverList().find((x) => bkNorm(x.name) === bkNorm(driver)) : null;
+      if (driver && !hit) return toast(`ไม่พบ "${driver}" ในฐานข้อมูลคนขับของ Tracking SGL — เพิ่มที่เมนูนั้นก่อน`, true);
+      sglDriverId = hit ? hit.id : '';
+      driver = hit ? hit.name : '';
+    }
+    if (plateChanged && !known && !confirm(`ทะเบียน "${plate}" ไม่อยู่ในรายการรถจาก GPS/ที่เพิ่มไว้\nถ้าพิมพ์ไม่ตรงกับในระบบ GPS จะไม่มีเวลาเข้าให้ — บันทึกต่อไหม?`)) return;
+    const reset = plateChanged && !$('edit-reset-row').hidden && $('edit-reset').checked;
     // เวลาต้องเรียงตามลำดับจริง: เข้ารับ ≤ ออกรับ ≤ เข้าส่ง ≤ ออกส่ง (เฉพาะที่กรอก)
     const filled = EVENT_TYPES.map((k) => times[k]).filter(Boolean);
     if (filled.some((v, i) => i && v < filled[i - 1])) return toast('เวลาเรียงไม่ถูกต้อง (เข้ารับ → ออกรับ → เข้าส่ง → ออกส่ง)', true);
@@ -169,12 +223,32 @@
     for (const type of EVENT_TYPES) {
       if (!times[type]) continue;
       const old = (t.events || []).find((e) => e.type === type);
-      kept.push(old && old.at === times[type] ? old : { type, stationId: stationOf[type], at: times[type], source: 'manual' });
+      // ช่องแสดงแค่ระดับนาที: ไม่ได้แก้ = เก็บเหตุการณ์เดิมไว้ทั้งก้อน (ที่มา GPS และวินาทีไม่หาย)
+      const same = old && toLocalInput(old.at) === $('edit-' + type).value;
+      if (same && reset && fromGps(old)) continue;
+      kept.push(same ? old : { type, stationId: stationOf[type], at: times[type], source: 'manual' });
     }
     t.events = kept;
-    t.status = $('edit-status').value;
+    let status = $('edit-status').value;
+    if (reset && status === t.status) {   // ล้างเวลาแล้วไม่ได้เลือกสถานะเอง → สถานะตามเวลาที่เหลือ
+      const has = (type) => kept.some((e) => e.type === type);
+      status = has('del_out') ? 'pending_delivery_entry' : has('del_in') ? 'at_delivery' : has('pick_out') ? 'pending_pickup_entry' : has('pick_in') ? 'at_pickup' : 'waiting_pickup';
+    }
+    t.status = status;
     delete t.pending; // ล้างผลรอยืนยันเดิม ให้ตรวจใหม่จากสถานะที่ตั้ง
-    await persist(['trips']);
+    if (plateChanged) {
+      t.plate = plate; t.manualPlate = true;
+      delete t.lastPos; delete t.lastGpsAt;   // ตำแหน่งของรถคันเดิม ห้ามใช้ต่อกับคันใหม่
+      if (t.sgl && t.status === 'waiting_pickup') t.status = 'queued';   // ให้จัดคิวใหม่ตามรถคันใหม่
+    }
+    if (driverChanged) { t.driver = driver; t.manualDriver = true; }
+    const keys = ['trips'];
+    if (sglRow && (plateChanged || sglDriverId !== null)) {   // แบบฟอร์ม Tracking SGL ต้องตรงกัน
+      if (plateChanged) sglRow.plate = plate;
+      if (sglDriverId !== null) sglRow.driverId = sglDriverId;
+      keys.push('sglRows');
+    }
+    await persist(keys);
     $('edit-dlg').close();
     renderTrips();
     if ($('view-sgl').classList.contains('active')) sgl.render();
@@ -1761,7 +1835,8 @@
       if (prev) {
         prev.hawbs.push(...items);
         if (!(prev.events || []).length) {   // ยังไม่มีเวลาจาก GPS: แก้ทะเบียน/คนขับ/เส้นทางตามแผนล่าสุดได้
-          Object.assign(prev, { plate: p.plate, driver: p.driver, routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId });
+          Object.assign(prev, { routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId },
+            prev.manualPlate ? {} : { plate: p.plate }, prev.manualDriver ? {} : { driver: p.driver });   // ค่าที่แก้ในเที่ยวงานชนะแผน
         }
       } else {
         db.trips.push({

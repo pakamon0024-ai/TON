@@ -166,7 +166,7 @@
           delete meta.hash[k];
         } else {
           const keep = {};
-          if (idx >= 0 && row.kind === 'trip') LOCAL_ONLY.forEach((f) => { if (list[idx][f] !== undefined) keep[f] = list[idx][f]; });
+          if (idx >= 0 && row.kind === 'trip' && list[idx].plate === (row.data || {}).plate) LOCAL_ONLY.forEach((f) => { if (list[idx][f] !== undefined) keep[f] = list[idx][f]; });
           const doc = { ...row.data, ...keep };
           if (idx >= 0) list[idx] = doc; else list.push(doc);
           meta.hash[k] = stable(strip(row.kind, doc));
@@ -228,7 +228,7 @@
     // 4) ตำแหน่งล่าสุดของรถ → เที่ยว (ให้ทุกเครื่องคำนวณ ETA ได้)
     for (const t of db.trips) {
       const p = meta.pos[t.plate];
-      if (p && (!t.lastPos || Date.parse(p.time) >= Date.parse(t.lastPos.time))) t.lastPos = p;
+      if (p && (!t.lastPos || Date.parse(p.time) >= Date.parse(t.lastPos.time))) t.lastPos = { ...p, plate: t.plate };
     }
 
     meta.last = { at: new Date().toISOString(), ok: true, ...sum };
