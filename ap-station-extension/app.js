@@ -151,14 +151,33 @@
     const list = t.sgl ? sglDriverList().map((x) => x.name) : db.bkDrivers.map((x) => x.name);
     return [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
   }
-  // เปลี่ยนรถ และเที่ยวมีเวลาจาก GPS อยู่ → ให้ผู้ใช้เลือกว่าจะล้างเวลาของคันเดิมไหม
+  const stName = (id) => (stationById(id) || {}).name || '?';
+  // เส้นทางที่เลือกในหน้าต่างแก้ไข → สถานีใหม่ และฝั่งไหนเปลี่ยน ('' = ไม่เปลี่ยน)
+  function editRouteChange(t) {
+    const rt = $('edit-route').value ? routeById($('edit-route').value) : null;
+    return { rt, pick: !!(rt && rt.pickupStationId !== t.pickupStationId), del: !!(rt && rt.deliveryStationId !== t.deliveryStationId) };
+  }
+  // ชนิดเวลาที่ใช้ไม่ได้แล้วหลังแก้: เปลี่ยนรถ = ทุกช่อง · เปลี่ยนสถานี = เฉพาะฝั่งที่เปลี่ยน
+  function staleTypes(plateChanged, change) {
+    return EVENT_TYPES.filter((k) => plateChanged || (k.startsWith('pick') ? change.pick : change.del));
+  }
+  // เปลี่ยนรถ/สถานี และเที่ยวมีเวลาจาก GPS ของเดิมอยู่ → ให้ผู้ใช้เลือกว่าจะล้างไหม
   function updateResetRow() {
     const t = db.trips.find((x) => x.key === editingKey);
+    if (!t) return;
     const v = $('edit-plate').value.trim();
-    const show = !!(t && v && bkNorm(v) !== bkNorm(t.plate) && (t.events || []).some(fromGps));
+    const plateChanged = !!v && bkNorm(v) !== bkNorm(t.plate);
+    const change = editRouteChange(t), stale = staleTypes(plateChanged, change);
+    const show = (t.events || []).some((e) => fromGps(e) && stale.includes(e.type));
     $('edit-reset-row').hidden = !show;
-    if (!show) $('edit-reset').checked = false;
+    if (!show) { $('edit-reset').checked = false; return; }
+    const side = change.pick && change.del ? 'สถานีเดิมทั้งสองจุด' : change.pick ? 'จุดรับเดิม' : 'จุดส่งเดิม';
+    $('edit-reset-label').innerHTML = plateChanged ? '<b>ล้างเวลา GPS ของรถคันเดิม</b> แล้วเริ่มติดตามคันใหม่' : `<b>ล้างเวลา GPS ของ${side}</b>`;
+    $('edit-reset-help').textContent = (plateChanged
+      ? 'ติ๊กเมื่อใส่ทะเบียนผิดมาตั้งแต่แรก (เวลาที่ได้เป็นของรถคนอื่น) · ไม่ติ๊กเมื่อเปลี่ยนรถกลางทาง (เก็บเวลาเดิมไว้)'
+      : 'ติ๊กเมื่อเวลานั้นเป็นของสถานีที่ใส่ผิด · ไม่ติ๊กเมื่อต้องการเก็บเวลาเดิมไว้') + ' · เวลาที่กรอกเองไม่ถูกล้าง · GPS ไม่ลงเวลาย้อนหลัง';
   }
+  $('edit-route').addEventListener('change', updateResetRow);
   ['edit-plate', 'edit-driver'].forEach((id) => {
     // datalist แสดงเฉพาะตัวที่ตรงกับข้อความในช่อง จึงล้างชั่วคราวตอนคลิกให้เห็นรายการครบ · ไม่ได้เลือกอะไรก็คืนค่าเดิม
     $(id).addEventListener('focus', (e) => { e.target.dataset.prev = e.target.value; e.target.value = ''; });
@@ -177,6 +196,14 @@
     delete $('edit-plate').dataset.typed; delete $('edit-driver').dataset.typed;
     $('edit-plate-list').innerHTML = editPlates().map((p) => `<option value="${esc(p)}"></option>`).join('');
     $('edit-driver-list').innerHTML = editDrivers(t).map((p) => `<option value="${esc(p)}"></option>`).join('');
+    $('edit-route').innerHTML = `<option value="">ไม่เปลี่ยน — ${esc(stName(t.pickupStationId))} → ${esc(stName(t.deliveryStationId))}</option>` +
+      completeRoutes().filter((r) => r.pickupStationId !== t.pickupStationId || r.deliveryStationId !== t.deliveryStationId)
+        .map((r) => `<option value="${esc(r.id)}">${esc(stName(r.pickupStationId))} → ${esc(stName(r.deliveryStationId))} (${esc(r.pattern)})</option>`).join('');
+    $('edit-route').value = '';
+    // GPS ติดตามเฉพาะเที่ยวย้อนหลังไม่กี่วัน (เกณฑ์เดียวกับ background.js / gps-poll)
+    const old = t.date < new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    $('edit-old-note').hidden = !old;
+    $('edit-old-note').textContent = old ? `เที่ยววันที่ ${thDate(t.date)} เก่าเกินช่วงที่ GPS ติดตาม (ย้อนหลัง 2 วัน) — แก้แล้วจะไม่มีเวลาใหม่เข้ามา ต้องกรอกเวลาเอง` : '';
     $('edit-reset').checked = false;
     $('edit-reset-row').hidden = true;
     $('edit-status').innerHTML = Object.entries(EDIT_STATUS).map(([k, v]) => `<option value="${k}"${k === t.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
@@ -214,18 +241,23 @@
       driver = hit ? hit.name : '';
     }
     if (plateChanged && !known && !confirm(`ทะเบียน "${plate}" ไม่อยู่ในรายการรถจาก GPS/ที่เพิ่มไว้\nถ้าพิมพ์ไม่ตรงกับในระบบ GPS จะไม่มีเวลาเข้าให้ — บันทึกต่อไหม?`)) return;
-    const reset = plateChanged && !$('edit-reset-row').hidden && $('edit-reset').checked;
+    const change = editRouteChange(t), routeChanged = change.pick || change.del;
+    const reset = !$('edit-reset-row').hidden && $('edit-reset').checked;
+    const stale = staleTypes(plateChanged, change);
+    const newPickup = change.pick ? change.rt.pickupStationId : t.pickupStationId;
+    const newDelivery = change.del ? change.rt.deliveryStationId : t.deliveryStationId;
+    if (sglRow && routeChanged && (!stationById(newPickup) || !stationById(newDelivery))) return toast('ไม่พบสถานีของเส้นทางนี้', true);
     // เวลาต้องเรียงตามลำดับจริง: เข้ารับ ≤ ออกรับ ≤ เข้าส่ง ≤ ออกส่ง (เฉพาะที่กรอก)
     const filled = EVENT_TYPES.map((k) => times[k]).filter(Boolean);
     if (filled.some((v, i) => i && v < filled[i - 1])) return toast('เวลาเรียงไม่ถูกต้อง (เข้ารับ → ออกรับ → เข้าส่ง → ออกส่ง)', true);
-    const stationOf = { pick_in: t.pickupStationId, pick_out: t.pickupStationId, del_in: t.deliveryStationId, del_out: t.deliveryStationId };
+    const stationOf = { pick_in: newPickup, pick_out: newPickup, del_in: newDelivery, del_out: newDelivery };
     const kept = (t.events || []).filter((e) => !EVENT_TYPES.includes(e.type));
     for (const type of EVENT_TYPES) {
       if (!times[type]) continue;
       const old = (t.events || []).find((e) => e.type === type);
       // ช่องแสดงแค่ระดับนาที: ไม่ได้แก้ = เก็บเหตุการณ์เดิมไว้ทั้งก้อน (ที่มา GPS และวินาทีไม่หาย)
       const same = old && toLocalInput(old.at) === $('edit-' + type).value;
-      if (same && reset && fromGps(old)) continue;
+      if (same && reset && fromGps(old) && stale.includes(type)) continue;
       kept.push(same ? old : { type, stationId: stationOf[type], at: times[type], source: 'manual' });
     }
     t.events = kept;
@@ -234,16 +266,25 @@
       const has = (type) => kept.some((e) => e.type === type);
       status = has('del_out') ? 'pending_delivery_entry' : has('del_in') ? 'at_delivery' : has('pick_out') ? 'pending_pickup_entry' : has('pick_in') ? 'at_pickup' : 'waiting_pickup';
     }
+    // เปลี่ยนสถานีขณะสถานะ "อยู่ที่จุดนั้น": รถยังไม่ได้เข้าสถานีใหม่ ถ้าคงไว้ GPS จะลง "ออก" ทันที → ถอยไปรอเข้าสถานีใหม่
+    if (status === t.status && change.del && status === 'at_delivery') status = 'pending_pickup_entry';
+    if (status === t.status && change.pick && status === 'at_pickup') status = 'waiting_pickup';
     t.status = status;
+    if (routeChanged) {
+      t.pickupStationId = newPickup; t.deliveryStationId = newDelivery;
+      t.routeId = change.rt.id; t.routeText = change.rt.pattern; t.manualRoute = true;
+    }
     delete t.pending; // ล้างผลรอยืนยันเดิม ให้ตรวจใหม่จากสถานะที่ตั้ง
     if (plateChanged) {
       t.plate = plate; t.manualPlate = true;
       delete t.lastPos; delete t.lastGpsAt;   // ตำแหน่งของรถคันเดิม ห้ามใช้ต่อกับคันใหม่
-      if (t.sgl && t.status === 'waiting_pickup') t.status = 'queued';   // ให้จัดคิวใหม่ตามรถคันใหม่
     }
+    if ((plateChanged || routeChanged) && t.sgl && t.status === 'waiting_pickup') t.status = 'queued';   // ให้จัดคิวรอบใหม่
     if (driverChanged) { t.driver = driver; t.manualDriver = true; }
     const keys = ['trips'];
-    if (sglRow && (plateChanged || sglDriverId !== null)) {   // แบบฟอร์ม Tracking SGL ต้องตรงกัน
+    if (sglRow && (plateChanged || routeChanged || sglDriverId !== null)) {   // แบบฟอร์ม Tracking SGL ต้องตรงกัน
+      if (change.pick) sglRow.from = stName(newPickup);
+      if (change.del) sglRow.to = stName(newDelivery);
       if (plateChanged) sglRow.plate = plate;
       if (sglDriverId !== null) sglRow.driverId = sglDriverId;
       keys.push('sglRows');
@@ -400,7 +441,7 @@
       return `<tr>
         <td class="num">${trips.indexOf(t) + 1}</td>
         <td><b>${esc(t.plate)}</b><div class="muted">${esc(t.driver)}</div></td>
-        <td class="station-pair"><span class="pk">${esc(pk ? pk.name : '?')}</span>${poly(pk)}<br>→ <span class="dl">${esc(dl ? dl.name : '?')}</span>${poly(dl)}</td>
+        <td class="station-pair"><span class="pk">${esc(pk ? pk.name : '?')}</span>${poly(pk)}<br>→ <span class="dl">${esc(dl ? dl.name : '?')}</span>${poly(dl)}<br><button class="linklike route-edit" data-route="${esc(t.key)}">✎ แก้เส้นทาง</button></td>
         <td>${t.hawbs.length ? `<b>${t.hawbs.length}</b> HAWB <button class="btn small" data-copy="${esc(t.key)}">คัดลอก</button>` : '<span class="muted">ยังไม่มี HAWB</span>'}
           <div class="hawb-list mono">${t.hawbs.map((h) => esc(h.hawb)).join(' ')}</div></td>
         <td><span class="status ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
@@ -441,6 +482,7 @@
       renderTrips();
     }));
     $('trips-body').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEdit(b.dataset.edit)));
+    $('trips-body').querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => { openEdit(b.dataset.route); $('edit-route').focus(); }));
     $('trips-body').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
       const t = db.trips.find((x) => x.key === b.dataset.del);
       if (!confirm(`ลบเที่ยว ${t.plate} (${t.hawbs.length} HAWB)?`)) return;
@@ -1835,7 +1877,7 @@
       if (prev) {
         prev.hawbs.push(...items);
         if (!(prev.events || []).length) {   // ยังไม่มีเวลาจาก GPS: แก้ทะเบียน/คนขับ/เส้นทางตามแผนล่าสุดได้
-          Object.assign(prev, { routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId },
+          Object.assign(prev, prev.manualRoute ? {} : { routeText: rt.pattern, routeId: rt.id, pickupStationId: rt.pickupStationId, deliveryStationId: rt.deliveryStationId },
             prev.manualPlate ? {} : { plate: p.plate }, prev.manualDriver ? {} : { driver: p.driver });   // ค่าที่แก้ในเที่ยวงานชนะแผน
         }
       } else {

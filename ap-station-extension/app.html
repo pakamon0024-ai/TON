@@ -281,9 +281,11 @@
     <label>ทะเบียนรถ <input type="text" id="edit-plate" list="edit-plate-list" autocomplete="off" placeholder="พิมพ์หรือเลือก"></label>
     <label>ชื่อคนขับ <input type="text" id="edit-driver" list="edit-driver-list" autocomplete="off" placeholder="พิมพ์หรือเลือก (เว้นว่างได้)"></label>
     <datalist id="edit-plate-list"></datalist><datalist id="edit-driver-list"></datalist>
+    <label>เส้นทาง (สถานีรับ → ส่ง) <select id="edit-route"></select></label>
+    <p class="muted" id="edit-old-note" style="font-size:12px;margin:2px 0 6px" hidden></p>
     <div class="notice warn" id="edit-reset-row" hidden>
-      <label class="edit-check"><input type="checkbox" id="edit-reset"> <span><b>ล้างเวลา GPS ของรถคันเดิม</b> แล้วเริ่มติดตามคันใหม่</span></label>
-      <div class="muted">ติ๊กเมื่อใส่ทะเบียนผิดมาตั้งแต่แรก (เวลาที่ได้เป็นของรถคนอื่น) · ไม่ติ๊กเมื่อเปลี่ยนรถกลางทาง (เก็บเวลาเดิมไว้) · เวลาที่กรอกเองไม่ถูกล้าง · GPS ไม่ลงย้อนหลังให้คันใหม่</div>
+      <label class="edit-check"><input type="checkbox" id="edit-reset"> <span id="edit-reset-label"></span></label>
+      <div class="muted" id="edit-reset-help"></div>
     </div>
     <label>สถานะ <select id="edit-status"></select></label>
     <p class="muted" style="margin:8px 0 4px">เวลาเข้า-ออก (เว้นว่าง = ไม่มี)</p>
