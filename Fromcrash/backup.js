@@ -56,6 +56,7 @@ async function bkExportAll() {
     ['MEMO', typeof memos !== 'undefined' ? memos : []],
     ['สถานะการซ่อมทรัพย์สิน', typeof repairRecords !== 'undefined' ? repairRecords : []],
     ['เบิกจ่าย Stock Safety', typeof safetyStock !== 'undefined' ? safetyStock : []],
+    ['สติ๊กเกอร์ Amphol', typeof amRecords !== 'undefined' ? amRecords : []],
     ['เป่าวัดแอลกอฮอล์', typeof alcTests !== 'undefined' ? alcTests : []],
     ['บันทึกรถร่วม', typeof jvRecords !== 'undefined' ? jvRecords : []],
     ['GPSCCTV-ติดตั้งถอด', typeof gcRecords !== 'undefined' ? gcRecords : []],

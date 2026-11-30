@@ -91,7 +91,7 @@ function ssBalance(itemName, excludeId) {
 
 // ===== Tabs =====
 function ssSwitchTab(tab) {
-  ['summary', 'dashboard', 'list', 'add'].forEach(t => {
+  ['summary', 'dashboard', 'list', 'add', 'amphol'].forEach(t => {
     document.getElementById(`ss-tab-${t}`).classList.toggle('active', t === tab);
     document.getElementById(`ss-subpage-${t}`).classList.toggle('active', t === tab);
   });
@@ -99,6 +99,7 @@ function ssSwitchTab(tab) {
   if (tab === 'dashboard') { ssDashRefreshFilters(); ssRenderDashboard(); }
   if (tab === 'list') ssRenderList();
   if (tab === 'add' && !ssEditingId) ssClearForm();
+  if (tab === 'amphol' && typeof amOnTabShown === 'function') amOnTabShown(); // ดู amphol.js
 }
 
 function ssOnPageShown() {

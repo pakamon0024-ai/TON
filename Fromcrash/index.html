@@ -3004,6 +3004,75 @@
             <button class="subtab" id="ss-tab-dashboard" onclick="ssSwitchTab('dashboard')">📈 แดชบอร์ด</button>
             <button class="subtab" id="ss-tab-list" onclick="ssSwitchTab('list')">📋 รายการทั้งหมด</button>
             <button class="subtab" id="ss-tab-add" onclick="ssSwitchTab('add')">➕ เบิกจ่าย / รับเข้า</button>
+            <button class="subtab" id="ss-tab-amphol" onclick="ssSwitchTab('amphol')">🏷️ ประวัติติดสติ๊กเกอร์ Amphol</button>
+          </div>
+
+          <!-- AMPHOL STICKER HISTORY SUBPAGE -->
+          <div class="subpage" id="ss-subpage-amphol">
+            <div class="edit-banner" id="am-edit-banner" style="display:none;">
+              <span>✏️ กำลังแก้ไขประวัติการติดสติ๊กเกอร์</span>
+              <button class="btn-secondary" onclick="amClearForm()">✕ ยกเลิกการแก้ไข</button>
+            </div>
+            <div class="form-card">
+              <div class="fieldset-title">บันทึกการติดสติ๊กเกอร์ Amphol (ไม่ตัดยอดสต็อก)</div>
+              <div class="form-row-3">
+                <div class="form-group"><label>วันที่ติด <span class="req">*</span></label><input type="date" id="am-date" /></div>
+                <div class="form-group"><label>ทะเบียนรถ <span class="req">*</span></label>
+                  <input type="text" id="am-plate" list="ss-plate-list" placeholder="พิมพ์ทะเบียนหรือเลือก..." oninput="amLookupVehicle()" />
+                </div>
+                <div class="form-group"><label>ผู้ติด</label>
+                  <input type="text" id="am-installer" list="ss-driver-list" placeholder="พิมพ์ชื่อหรือเลือก..." />
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="form-group"><label>หน่วยงาน</label>
+                  <input type="text" id="am-bu" list="ss-bu-list" placeholder="พิมพ์หรือเลือก..." />
+                </div>
+                <div class="form-group"><label>ลานจอด</label>
+                  <input type="text" id="am-yard" list="ss-yard-list" placeholder="พิมพ์หรือเลือก..." />
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="form-group full" style="grid-column:1/-1;"><label>หมายเหตุ</label>
+                  <textarea class="fta" id="am-note" rows="2" placeholder="เช่น ตำแหน่งที่ติด / ติดแทนแผ่นเดิมที่ชำรุด"></textarea>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button class="btn-secondary" onclick="amClearForm()">🗑️ ล้างข้อมูล</button>
+                <button class="btn-primary" onclick="amSaveCase()">💾 บันทึกข้อมูล</button>
+              </div>
+            </div>
+
+            <div class="filter-bar" style="margin-top:20px;">
+              <div class="filter-group"><label>ลานจอด</label>
+                <select id="am-f-yard" onchange="amRenderList()">
+                  <option value="">ทั้งหมด</option>
+                </select>
+              </div>
+              <div class="filter-group"><label>เดือน</label><input type="month" id="am-f-month" onchange="amRenderList()" /></div>
+              <div class="filter-group"><label>ค้นหา</label><input type="text" class="fc" id="am-f-search"
+                  placeholder="ทะเบียน / หน่วยงาน / ผู้ติด..." oninput="debouncedRender('amRenderList')" /></div>
+              <button class="btn-secondary" onclick="amClearListFilters()">🔄 ล้าง</button>
+              <button class="btn-secondary" onclick="amExportExcel()">📥 Export</button>
+            </div>
+            <div class="ctxt" id="am-list-count" style="margin-bottom:10px;color:var(--text-muted);font-size:0.82rem;"></div>
+            <div class="recent-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>วันที่ติด</th>
+                    <th>ทะเบียนรถ</th>
+                    <th>หน่วยงาน</th>
+                    <th>ลานจอด</th>
+                    <th>ผู้ติด</th>
+                    <th>หมายเหตุ</th>
+                    <th>จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody id="am-list-body"></tbody>
+              </table>
+            </div>
+            <div id="am-list-pager"></div>
           </div>
 
           <!-- SUMMARY SUBPAGE -->
@@ -5791,7 +5860,8 @@
   <script src="doctrack.js?v=20261106d"></script>
   <script src="todo.js?v=20261124a"></script>
   <script src="breakdown.js"></script>
-  <script src="safetystock.js"></script>
+  <script src="safetystock.js?v=20261130a"></script>
+  <script src="amphol.js?v=20261130a"></script>
   <script src="repairstatus.js"></script>
   <script src="memo.js"></script>
   <script src="tickets.js"></script>
