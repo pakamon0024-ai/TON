@@ -212,7 +212,7 @@ function poaWrapText(text, firstWidth, restWidth) {
 }
 
 function poaPersonRows(p) {
-  return poaRow(['อายุ', { v: p.age, w: 1 }, 'ปี เชื้อชาติ', { v: p.race, w: 1.4 }, 'สัญชาติ', { v: p.nationality, w: 1.3 }, 'อยู่บ้านเลขที่', { v: p.house, w: 1.4 }, 'หมู่', { v: p.moo, w: 1 }])
+  return poaRow(['เชื้อชาติ', { v: p.race, w: 1.2 }, 'สัญชาติ', { v: p.nationality, w: 1.2 }, 'อยู่บ้านเลขที่', { v: p.house, w: 1.4 }, 'หมู่', { v: p.moo, w: 0.8 }])
     + poaRow(['แขวง/ตำบล', { v: p.subdistrict }, 'เขต/อำเภอ', { v: p.district, w: 1.2 }, 'จังหวัด', { v: p.province, w: 1.1 }]);
 }
 
@@ -236,13 +236,13 @@ function buildPoaDoc(data) {
         ${poaRow([{ v: data.place2 }])}
         ${poaRow(['วันที่', { v: day, w: 1 }, 'เดือน', { v: month, w: 2.6 }, 'พ.ศ.', { v: year, w: 1.2 }])}
       </div>
-      ${poaRow(['โดยหนังสือฉบับนี้ ข้าพเจ้า', { v: g.name }], 'poa-indent poa-gap')}
+      ${poaRow(['โดยหนังสือฉบับนี้ ข้าพเจ้า', { v: g.name, w: 3 }, 'อายุ', { v: g.age, w: 0.7 }, 'ปี'], 'poa-indent poa-gap poa-left')}
       ${poaPersonRows(g)}
-      ${poaRow(['ได้มอบอำนาจให้', { v: r.name }], 'poa-indent')}
+      ${poaRow(['ได้มอบอำนาจให้', { v: r.name, w: 3 }, 'อายุ', { v: r.age, w: 0.7 }, 'ปี'], 'poa-indent poa-left')}
       ${poaPersonRows(r)}
       ${poaRow(['เป็นผู้มีอำนาจจัดการ', { v: matter[0] }], 'poa-indent poa-gap poa-left')}
       ${matter.slice(1).map(line => poaRow([{ v: line }], 'poa-left')).join('')}
-      <div class="poa-para">แทนข้าพเจ้าจนเสร็จการ และข้าพเจ้ายอมรับผิดชอบในการที่ผู้รับมอบอำนาจได้ทำไปตามที่มอบอำนาจนี้<br>เสมือนหนึ่งข้าพเจ้าได้ทำการด้วยตนเอง เพื่อเป็นหลักฐานข้าพเจ้าได้ลงลายมือชื่อหรือพิมพ์ลายนิ้วมือไว้เป็น<br>สำคัญต่อหน้าพยานแล้ว</div>
+      <div class="poa-para">แทนข้าพเจ้าจนเสร็จการ และข้าพเจ้ายอมรับผิดชอบในการที่ผู้รับมอบอำนาจได้ทำไปตามที่มอบอำนาจนี้ เสมือนหนึ่งข้าพเจ้าได้ทำการด้วยตนเอง เพื่อเป็นหลักฐานข้าพเจ้าได้ลงลายมือชื่อหรือพิมพ์ลายนิ้วมือไว้เป็นสำคัญต่อหน้าพยานแล้ว</div>
       ${poaSignBlock('ผู้มอบอำนาจ', g.name)}
       ${poaSignBlock('ผู้รับมอบอำนาจ', r.name)}
       ${poaSignBlock('พยาน', data.witness1)}
