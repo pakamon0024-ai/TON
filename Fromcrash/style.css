@@ -1923,4 +1923,5 @@ body {
 .print-doc .poa-para { margin-top: 8px; line-height: 2; text-indent: 56px; }
 .print-doc .poa-sign { width: 340px; margin: 26px 0 0 280px; }
 .print-doc .poa-sign-name { padding: 0 50px 0 24px; }
+.print-doc .poa-sign .poa-row:first-child .poa-lbl:last-child { flex: 0 0 104px; }
 .print-doc .poa-left .poa-fill { text-align: left; padding-left: 8px; }
