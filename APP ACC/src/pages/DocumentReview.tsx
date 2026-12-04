@@ -329,8 +329,8 @@ function TopupReview({ doc, parsed, appId, onDone }: { doc: Doc; parsed: ParsedT
   async function save() {
     if (!can('admin', 'account')) return toast.error('บันทึกเงินโอนเข้าแอปได้เฉพาะฝ่ายบัญชีหรือ admin')
     const amount = numOrNull(f.amount)
-    if (!f.transfer_date || !f.app_id || !f.vehicle_id || !f.driver_id || !amount || amount <= 0)
-      return toast.error('กรอกให้ครบ: วันที่ แอป ยอดเงิน ทะเบียน พนักงาน')
+    if (!f.transfer_date || !f.app_id || !f.vehicle_id || !amount || amount <= 0)
+      return toast.error('กรอกให้ครบ: วันที่ แอป ยอดเงิน ทะเบียน')
     setBusy(true)
     try {
       if (f.reference_no.trim()) {
@@ -339,7 +339,7 @@ function TopupReview({ doc, parsed, appId, onDone }: { doc: Doc; parsed: ParsedT
       }
       const { error } = await supabase.from('topups').insert({
         transfer_date: f.transfer_date, app_id: f.app_id, amount, reference_no: f.reference_no.trim() || null,
-        vehicle_id: f.vehicle_id, driver_id: f.driver_id, slip_url: `pdf:${doc.file_path}`,
+        vehicle_id: f.vehicle_id, driver_id: f.driver_id || null, slip_url: `pdf:${doc.file_path}`,
         note: f.note.trim() || `จากใบเสร็จ ${doc.file_name}`,
       })
       if (error) throw error
@@ -357,7 +357,7 @@ function TopupReview({ doc, parsed, appId, onDone }: { doc: Doc; parsed: ParsedT
     <Card title={<span className="flex items-center gap-2"><Wallet className="h-5 w-5 text-emerald-600" />ใบเสร็จเติมเงินเข้าแอป</span>}>
       <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-800">
         เอกสารนี้เป็นใบเสร็จ<b>เติมเงิน (Prepaid)</b> ไม่ใช่ใบเสร็จการชาร์จ จึงไม่มี kWh และเลขไมล์ — ระบบอ่านวันที่ ยอดเงิน และเลขที่ใบเสร็จให้แล้ว
-        เหลือเลือก<b>ทะเบียนและพนักงาน</b>ที่รับเงินนี้
+        เหลือเลือก<b>ทะเบียน</b>ที่รับเงินนี้ (พนักงานไม่บังคับ)
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="วันที่โอน" required><Input type="date" className={need(f.transfer_date)} value={f.transfer_date} onChange={(e) => set('transfer_date', e.target.value)} />
@@ -380,9 +380,9 @@ function TopupReview({ doc, parsed, appId, onDone }: { doc: Doc; parsed: ParsedT
             {m.vehicles.map((v) => <option key={v.id} value={v.id}>{v.plate_no}</option>)}
           </Select>
         </Field>
-        <Field label="พนักงาน" required>
-          <Select className={need(f.driver_id)} value={f.driver_id} onChange={(e) => set('driver_id', e.target.value)}>
-            <option value="">— เลือก —</option>
+        <Field label="พนักงาน" hint="ไม่บังคับ">
+          <Select value={f.driver_id} onChange={(e) => set('driver_id', e.target.value)}>
+            <option value="">— ไม่ระบุ —</option>
             {m.drivers.filter((d) => d.status === 'active' || d.id === f.driver_id).map((d) => <option key={d.id} value={d.id}>{d.full_name}</option>)}
           </Select>
         </Field>

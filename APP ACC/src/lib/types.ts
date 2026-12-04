@@ -21,7 +21,7 @@ export interface ChargingApp {
   id: string; name: string; default_price_per_kwh: number | null; pdf_parser: string | null; is_active: boolean
 }
 export interface Topup {
-  id: string; transfer_date: string; vehicle_id: string; driver_id: string; app_id: string
+  id: string; transfer_date: string; vehicle_id: string; driver_id: string | null; app_id: string
   amount: number; reference_no: string | null; slip_url: string | null; note: string | null; created_at: string
 }
 export interface Session {

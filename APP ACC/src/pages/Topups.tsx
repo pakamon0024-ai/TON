@@ -53,7 +53,7 @@ export default function Topups() {
   const cols: Col<Topup>[] = [
     { key: 'transfer_date', label: 'วันที่โอน', render: (t) => fmtDate(t.transfer_date) },
     { key: 'vehicle', label: 'ทะเบียน', hideOnMobile: true, render: (t) => m.plate(t.vehicle_id) },
-    { key: 'driver', label: 'พนักงาน', render: (t) => m.driverName(t.driver_id) },
+    { key: 'driver', label: 'พนักงาน', render: (t) => t.driver_id ? m.driverName(t.driver_id) : <span className="text-slate-400">ไม่ระบุ</span> },
     { key: 'app', label: 'แอป', render: (t) => m.appName(t.app_id) },
     { key: 'amount', label: 'ยอดเงิน', num: true, render: (t) => <span className="font-medium">{fmtMoney(t.amount)}</span> },
     { key: 'reference_no', label: 'เลขอ้างอิง', render: (t) => t.reference_no || '-' },
@@ -117,7 +117,7 @@ function TopupForm({ initial, onClose, onSaved }: { initial: Partial<Topup>; onC
   }
 
   async function save() {
-    if (!f.transfer_date || !f.vehicle_id || !f.driver_id || !f.app_id) return toast.error('กรุณากรอกข้อมูลที่มีเครื่องหมาย * ให้ครบ')
+    if (!f.transfer_date || !f.vehicle_id || !f.app_id) return toast.error('กรุณากรอกข้อมูลที่มีเครื่องหมาย * ให้ครบ')
     const amount = Number(f.amount)
     if (!(amount > 0)) return toast.error('ยอดเงินต้องมากกว่า 0')
     setBusy(true)
@@ -137,7 +137,7 @@ function TopupForm({ initial, onClose, onSaved }: { initial: Partial<Topup>; onC
         slip_url = path
       }
       const payload = {
-        transfer_date: f.transfer_date, vehicle_id: f.vehicle_id, driver_id: f.driver_id, app_id: f.app_id, amount,
+        transfer_date: f.transfer_date, vehicle_id: f.vehicle_id, driver_id: f.driver_id || null, app_id: f.app_id, amount,
         reference_no: f.reference_no?.trim() || null, note: f.note?.trim() || null, slip_url,
       }
       const { error } = f.id ? await supabase.from('topups').update(payload).eq('id', f.id) : await supabase.from('topups').insert(payload)
@@ -162,9 +162,9 @@ function TopupForm({ initial, onClose, onSaved }: { initial: Partial<Topup>; onC
             {m.vehicles.filter((v) => v.status !== 'inactive' || v.id === f.vehicle_id).map((v) => <option key={v.id} value={v.id}>{v.plate_no} {v.plate_province}</option>)}
           </Select>
         </Field>
-        <Field label="พนักงานขับรถ" required hint="เติมจากพนักงานประจำรถให้อัตโนมัติ (แก้ได้)">
-          <Select value={f.driver_id} onChange={(e) => set('driver_id', e.target.value)}>
-            <option value="">— เลือก —</option>
+        <Field label="พนักงานขับรถ" hint="ไม่บังคับ — เติมจากพนักงานประจำรถให้อัตโนมัติ">
+          <Select value={f.driver_id ?? ''} onChange={(e) => set('driver_id', e.target.value)}>
+            <option value="">— ไม่ระบุ —</option>
             {m.drivers.filter((d) => d.status === 'active' || d.id === f.driver_id).map((d) => <option key={d.id} value={d.id}>{d.full_name}{d.nickname ? ` (${d.nickname})` : ''}</option>)}
           </Select>
         </Field>
@@ -196,6 +196,7 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
     if (!file) return
     try {
       const raw = await readSheet(file)
+      const appKey = (s: string) => s.toLowerCase().replace(/[\s\-_.]/g, '')
       setRows(raw.map((r, i) => {
         const errors: string[] = []
         const date = parseDateCell(r['วันที่'])
@@ -203,17 +204,22 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         const v = m.vehicles.find((x) => x.plate_no.replace(/\s/g, '') === plate)
         const code = String(r['รหัสพนักงาน'] ?? '').trim()
         const d = code ? m.drivers.find((x) => x.employee_code === code) : v ? m.defaultDriverFor(v.id) : undefined
-        const appName = String(r['แอป'] ?? '').trim().toLowerCase()
-        const a = m.apps.find((x) => x.name.toLowerCase() === appName)
+        // แอป: ชื่อตรงกัน / ชื่อย่อ (เช่น "EA" = EA Anywhere) / รหัส parser
+        const appName = String(r['แอป'] ?? '').trim()
+        const k = appKey(appName)
+        const a = k ? m.apps.find((x) => appKey(x.name) === k) ?? m.apps.find((x) => x.pdf_parser === k)
+          ?? m.apps.find((x) => appKey(x.name).startsWith(k) || k.startsWith(appKey(x.name))) : undefined
         const amount = toNumber(r['ยอดเงิน'])
+        const notes: string[] = []
         if (!date) errors.push('วันที่ไม่ถูกต้อง')
         if (!v) errors.push('ไม่พบทะเบียน')
-        if (!d) errors.push('ไม่พบพนักงาน')
-        if (!a) errors.push('ไม่พบแอป')
+        if (!appName) errors.push('ไม่มีชื่อแอป')
         if (!(amount > 0)) errors.push('ยอดเงินไม่ถูกต้อง')
+        if (!d) notes.push(code ? `ไม่พบรหัส ${code} — กรอกภายหลังได้` : 'ไม่ระบุพนักงาน — กรอกภายหลังได้')
+        if (appName && !a) notes.push(`แอปใหม่ "${appName}" จะเพิ่มให้อัตโนมัติ`)
         return {
-          i: i + 2, errors, date, plate: r['ทะเบียน'], driver: d?.full_name ?? code, app: r['แอป'], amount,
-          payload: { transfer_date: date, vehicle_id: v?.id, driver_id: d?.id, app_id: a?.id, amount, reference_no: String(r['เลขอ้างอิง'] ?? '') || null, note: String(r['หมายเหตุ'] ?? '') || null },
+          i: i + 2, errors, notes, date, plate: r['ทะเบียน'], driver: d?.full_name ?? '', app: a?.name ?? appName, newApp: appName && !a ? appName : null, amount,
+          payload: { transfer_date: date, vehicle_id: v?.id, driver_id: d?.id ?? null, app_id: a?.id, amount, reference_no: String(r['เลขอ้างอิง'] ?? '') || null, note: String(r['หมายเหตุ'] ?? '') || null },
         }
       }))
     } catch (e) {
@@ -224,16 +230,34 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
 
   async function save() {
     setBusy(true)
-    const { error } = await supabase.from('topups').insert(valid.map((r) => r.payload))
-    setBusy(false)
-    if (error) return toast.error(thaiError(error))
-    toast.success(`นำเข้า ${valid.length} รายการเรียบร้อย`)
-    onSaved()
+    try {
+      // เพิ่มแอปที่ยังไม่มีในระบบ
+      const newApps = [...new Set(valid.map((r) => r.newApp).filter(Boolean))] as string[]
+      const created: Record<string, string> = {}
+      if (newApps.length) {
+        const { data, error } = await supabase.from('charging_apps').insert(newApps.map((name) => ({ name, pdf_parser: 'generic' }))).select('id, name')
+        if (error) throw new Error(`เพิ่มแอปใหม่ไม่ได้ (${newApps.join(', ')}): ${thaiError(error)} — ให้ admin เพิ่มในหน้าตั้งค่าก่อน`)
+        data!.forEach((a: any) => { created[a.name] = a.id })
+      }
+      const payload = valid.map((r) => ({ ...r.payload, app_id: r.payload.app_id ?? created[r.newApp] }))
+      const { error } = await supabase.from('topups').insert(payload)
+      if (error) {
+        if (/driver_id/.test(error.message ?? '') && /null/.test(error.message ?? '')) throw new Error('ฐานข้อมูลยังบังคับให้ระบุพนักงาน — ให้รันไฟล์ supabase/migrations/002_topup_driver_optional.sql ใน Supabase SQL Editor ก่อน')
+        throw error
+      }
+      if (newApps.length) await m.reload()
+      toast.success(`นำเข้า ${valid.length} รายการเรียบร้อย${valid.some((r) => !r.payload.driver_id) ? ' — รายการที่ยังไม่ระบุพนักงาน แก้เพิ่มได้ที่ปุ่มดินสอ' : ''}`)
+      onSaved()
+    } catch (e) {
+      toast.error(thaiError(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <Sheet open wide onClose={onClose} title="นำเข้าการโอนจาก Excel/CSV"
-      footer={<><Button variant="outline" onClick={onClose}>ยกเลิก</Button><Button disabled={!valid.length} loading={busy} onClick={save}>บันทึก {valid.length} รายการที่ถูกต้อง</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>ยกเลิก</Button><Button disabled={!valid.length} loading={busy} onClick={save}>บันทึก {valid.length} รายการ</Button></>}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
           คอลัมน์: {HEADERS.map((h) => <Badge key={h}>{h}</Badge>)}
@@ -250,10 +274,11 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.i} className={cn('border-t', r.errors.length && 'bg-red-50')}>
+                  <tr key={r.i} className={cn('border-t', r.errors.length ? 'bg-red-50' : r.notes.length && 'bg-amber-50/50')}>
                     <td className="px-2 py-1">{r.i}</td><td className="px-2">{r.date ? fmtDate(r.date) : '-'}</td><td className="px-2">{r.plate}</td>
-                    <td className="px-2">{r.driver}</td><td className="px-2">{r.app}</td><td className="num px-2">{fmtMoney(r.amount)}</td>
-                    <td className="px-2">{r.errors.length ? <span className="text-red-600">{r.errors.join(', ')}</span> : <Badge tone="green">ถูกต้อง</Badge>}</td>
+                    <td className="px-2">{r.driver || <span className="text-slate-400">ไม่ระบุ</span>}</td><td className="px-2">{r.app}</td><td className="num px-2">{fmtMoney(r.amount)}</td>
+                    <td className="px-2">{r.errors.length ? <span className="text-red-600">{r.errors.join(', ')}</span>
+                      : r.notes.length ? <span className="text-amber-700">{r.notes.join(', ')}</span> : <Badge tone="green">ถูกต้อง</Badge>}</td>
                   </tr>
                 ))}
               </tbody>

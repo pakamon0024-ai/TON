@@ -11,6 +11,7 @@
 1. สมัคร/เข้า https://supabase.com → **New project** (Region: Singapore)
 2. เมนู **SQL Editor** → New query → วางเนื้อหาไฟล์ `supabase/migrations/001_init.sql` ทั้งไฟล์ → **Run**
    - สร้างตาราง, trigger เลขไมล์, view ยอดคงเหลือ, RLS, bucket `charging-pdfs` และ `slips`
+   - แล้วรันไฟล์อื่นในโฟลเดอร์ `supabase/migrations/` ต่อตามลำดับเลข (`002_...`, `003_...`)
 3. (เฉพาะโปรเจกต์ทดสอบ) รัน `supabase/seed.sql` เพื่อใส่ข้อมูลตัวอย่าง — **ห้ามรันในฐานข้อมูลจริง**
 4. เมนู **Authentication → Users → Add user** สร้างบัญชีแรก (ติ๊ก Auto Confirm)
 5. ตั้งบัญชีแรกเป็น admin: SQL Editor รัน
