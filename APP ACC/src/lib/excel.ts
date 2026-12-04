@@ -21,6 +21,12 @@ export async function readSheet(file: File): Promise<Record<string, any>[]> {
   return rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [String(k).trim(), typeof v === 'string' ? v.trim() : v])))
 }
 
+/** อ่านชีตแรกเป็นตารางดิบ (array ของแถว) — ใช้กับไฟล์ที่หัวตารางไม่ได้อยู่แถวแรก */
+export async function readSheetRows(file: File): Promise<any[][]> {
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true, codepage: 65001 })
+  return XLSX.utils.sheet_to_json<any[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true })
+}
+
 export function downloadTemplate(filename: string, headers: string[], example?: Record<string, any>) {
   exportXlsx(filename, [{ name: 'แม่แบบ', rows: [example ?? Object.fromEntries(headers.map((h) => [h, '']))] }])
 }

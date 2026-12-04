@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Ban, FileText, Pencil, Plus } from 'lucide-react'
+import { Ban, FileText, Pencil, Plus, Upload } from 'lucide-react'
 import { fetchAll, supabase } from '@/lib/supabase'
 import { useMaster } from '@/lib/master'
 import { useAuth } from '@/lib/auth'
@@ -12,6 +12,7 @@ import { totals } from '@/lib/stats'
 import { applyFilters, emptyFilters, FilterBar, type Filters } from '@/components/FilterBar'
 import { ExcelButton } from '@/components/Summary'
 import SessionForm from '@/components/SessionForm'
+import SessionImport from '@/components/SessionImport'
 import { Badge, Button, Card, Col, DataList, EmptyState, Field, PageHeader, Select, Stat } from '@/components/ui'
 import { SESSION_STATUS, type Session } from '@/lib/types'
 
@@ -20,7 +21,7 @@ export function sessionExportRows(rows: Session[], m: ReturnType<typeof useMaste
     'วันที่-เวลา': fmtDateTime(s.charged_at), 'ทะเบียน': m.plate(s.vehicle_id), 'พนักงาน': m.driverName(s.driver_id), 'แอป': m.appName(s.app_id),
     'สถานี': s.station_name ?? '', 'kWh': Number(s.kwh), 'ราคา/หน่วย': Number(s.price_per_kwh), 'ยอดรวม': Number(s.total_amount),
     'ไมล์ก่อนหน้า': s.odometer_prev, 'ไมล์ล่าสุด': s.odometer_current, 'ระยะทาง': s.distance_km, 'กม./kWh': s.km_per_kwh, 'บาท/กม.': s.baht_per_km,
-    'เลขที่ใบเสร็จ': s.receipt_no ?? '', 'ที่มา': s.source === 'ocr' ? 'PDF' : 'กรอกเอง', 'สถานะ': SESSION_STATUS[s.status], 'ผิดปกติ': s.flag_reason ?? '',
+    'เลขที่ใบเสร็จ': s.receipt_no ?? '', 'ที่มา': s.source === 'ocr' ? 'PDF' : 'กรอกเอง/Excel', 'สถานะ': SESSION_STATUS[s.status], 'ผิดปกติ': s.flag_reason ?? '',
   }))
 }
 
@@ -31,6 +32,7 @@ export default function Sessions() {
   const [f, setF] = useState<Filters>(emptyFilters(r.from, r.to))
   const [status, setStatus] = useState('active')
   const [form, setForm] = useState<{ editing: Session | null } | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
 
   const { data, loading, reload } = useAsync(() => fetchAll<Session>((a, b) => supabase.from('charging_sessions').select('*')
     .gte('charged_at', dayStart(f.from)).lte('charged_at', dayEnd(f.to)).order('charged_at', { ascending: false }).range(a, b)), [f.from, f.to])
@@ -85,6 +87,7 @@ export default function Sessions() {
       <PageHeader title="บันทึกการชาร์จ" desc="ทุกการชาร์จหนึ่งครั้ง = หนึ่งรายการ ระบบคำนวณระยะทางและประสิทธิภาพให้อัตโนมัติ"
         actions={<>
           <ExcelButton onClick={() => exportXlsx('รายการชาร์จ', [{ name: 'การชาร์จ', rows: sessionExportRows(rows, m) }])} />
+          {writable && <Button variant="outline" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />นำเข้า Excel</Button>}
           {writable && <Button onClick={() => setForm({ editing: null })}><Plus className="h-4 w-4" />บันทึกการชาร์จ</Button>}
         </>} />
       <FilterBar value={f} onChange={setF} show={['from', 'to', 'vehicle_id', 'driver_id', 'app_id']}
@@ -110,6 +113,7 @@ export default function Sessions() {
           mobileTitle={(s) => <span className="flex justify-between"><span>{m.plate(s.vehicle_id)}</span><span className="tnum text-emerald-700">฿{fmtMoney(s.total_amount)}</span></span>}
           empty={<EmptyState title="ยังไม่มีรายการชาร์จในช่วงนี้" desc="กด “บันทึกการชาร์จ” หรืออัปโหลด PDF จากแอป" />} />
       </Card>
+      {importOpen && <SessionImport onClose={() => { setImportOpen(false); reload() }} onDone={() => { setImportOpen(false); reload() }} />}
       {form && <SessionForm editing={form.editing} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload() }} />}
     </div>
   )

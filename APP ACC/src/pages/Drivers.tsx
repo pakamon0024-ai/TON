@@ -16,7 +16,7 @@ const HEADERS = ['ชื่อ-นามสกุล', 'สถานะ']
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** รหัสพนักงานสร้างอัตโนมัติ D0001, D0002, ... ต่อจากเลขสูงสุดที่มี */
-function nextCodes(drivers: Driver[], n: number) {
+export function nextCodes(drivers: Driver[], n: number) {
   const max = drivers.reduce((mx, d) => Math.max(mx, Number(/^D(\d+)$/.exec(d.employee_code)?.[1] ?? 0)), 0)
   return Array.from({ length: n }, (_, i) => `D${String(max + i + 1).padStart(4, '0')}`)
 }
