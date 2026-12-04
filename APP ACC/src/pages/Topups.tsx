@@ -5,7 +5,7 @@ import { fetchAll, signedUrl, supabase } from '@/lib/supabase'
 import { useMaster } from '@/lib/master'
 import { useAuth } from '@/lib/auth'
 import { useAsync } from '@/lib/useAsync'
-import { fmtDate, fmtMoney, monthRange, thaiError, todayISO } from '@/lib/format'
+import { fmtDate, fmtMoney, thaiError, todayISO } from '@/lib/format'
 import { downloadTemplate, exportXlsx, parseDateCell, readSheet, toNumber } from '@/lib/excel'
 import { applyFilters, emptyFilters, FilterBar, type Filters } from '@/components/FilterBar'
 import { ExcelButton } from '@/components/Summary'
@@ -15,8 +15,9 @@ import type { Balance, Topup } from '@/lib/types'
 export default function Topups() {
   const m = useMaster()
   const { can } = useAuth()
-  const r = monthRange()
-  const [f, setF] = useState<Filters>(emptyFilters(r.from, r.to))
+  // ค่าเริ่มต้น: ทั้งปีนี้ (รายการโอนมีไม่บ่อย ดูเป็นรายเดือนแล้วมักว่าง)
+  const y = todayISO().slice(0, 4)
+  const [f, setF] = useState<Filters>(emptyFilters(`${y}-01-01`, `${y}-12-31`))
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<Partial<Topup> | null>(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -95,11 +96,17 @@ export default function Topups() {
       <Card bodyClass="p-2 md:p-3">
         <DataList rows={rows} cols={cols} loading={loading} rowKey={(t) => t.id}
           mobileTitle={(t) => <span className="flex justify-between"><span>{m.plate(t.vehicle_id)}</span><span className="tnum text-emerald-700">฿{fmtMoney(t.amount)}</span></span>}
-          empty={<EmptyState title="ยังไม่มีรายการโอนในช่วงนี้" desc="กด “บันทึกการโอน” เพื่อเพิ่มรายการ" />} />
+          empty={<EmptyState title="ยังไม่มีรายการโอนในช่วงวันที่นี้" desc="รายการที่นำเข้าอาจอยู่นอกช่วงวันที่ที่เลือก"
+            action={<Button variant="outline" onClick={() => setF({ ...f, from: '2000-01-01', to: '2100-12-31' })}>แสดงทุกช่วงวันที่</Button>} />} />
       </Card>
 
       {editing && <TopupForm initial={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />}
-      {importOpen && <TopupImport onClose={() => setImportOpen(false)} onSaved={() => { setImportOpen(false); reload() }} />}
+      {importOpen && <TopupImport onClose={() => setImportOpen(false)} onSaved={(from, to) => {
+        setImportOpen(false)
+        // ขยายช่วงวันที่ให้ครอบคลุมรายการที่เพิ่งนำเข้า
+        const nf = { ...f, from: from < f.from ? from : f.from, to: to > f.to ? to : f.to }
+        if (nf.from !== f.from || nf.to !== f.to) setF(nf); else reload()
+      }} />}
     </div>
   )
 }
@@ -187,7 +194,7 @@ function TopupForm({ initial, onClose, onSaved }: { initial: Partial<Topup>; onC
 
 const HEADERS = ['วันที่', 'ทะเบียน', 'รหัสพนักงาน', 'แอป', 'ยอดเงิน', 'เลขอ้างอิง', 'หมายเหตุ']
 
-function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: (from: string, to: string) => void }) {
   const m = useMaster()
   const [rows, setRows] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
@@ -257,7 +264,8 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
       }
       if (newApps.length || newPlates.length) await m.reload()
       toast.success(`นำเข้า ${valid.length} รายการเรียบร้อย${valid.some((r) => !r.payload.driver_id) ? ' — รายการที่ยังไม่ระบุพนักงาน แก้เพิ่มได้ที่ปุ่มดินสอ' : ''}`)
-      onSaved()
+      const dates = payload.map((p) => p.transfer_date as string).sort()
+      onSaved(dates[0], dates[dates.length - 1])
     } catch (e) {
       toast.error(thaiError(e))
     } finally {

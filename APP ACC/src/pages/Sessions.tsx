@@ -113,7 +113,11 @@ export default function Sessions() {
           mobileTitle={(s) => <span className="flex justify-between"><span>{m.plate(s.vehicle_id)}</span><span className="tnum text-emerald-700">฿{fmtMoney(s.total_amount)}</span></span>}
           empty={<EmptyState title="ยังไม่มีรายการชาร์จในช่วงนี้" desc="กด “บันทึกการชาร์จ” หรืออัปโหลด PDF จากแอป" />} />
       </Card>
-      {importOpen && <SessionImport onClose={() => { setImportOpen(false); reload() }} onDone={() => { setImportOpen(false); reload() }} />}
+      {importOpen && <SessionImport onClose={() => { setImportOpen(false); reload() }} onDone={(from, to) => {
+        setImportOpen(false)
+        const nf = { ...f, from: from < f.from ? from : f.from, to: to > f.to ? to : f.to }
+        if (nf.from !== f.from || nf.to !== f.to) setF(nf); else reload()
+      }} />}
       {form && <SessionForm editing={form.editing} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload() }} />}
     </div>
   )

@@ -16,7 +16,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 type State = 'new' | 'exists' | 'done' | 'error'
 
 /** นำเข้าการชาร์จจากไฟล์ "Report Fuel + Daily" ของ TMS */
-export default function SessionImport({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export default function SessionImport({ onClose, onDone }: { onClose: () => void; onDone: (from: string, to: string) => void }) {
   const m = useMaster()
   const { can } = useAuth()
   const admin = can('admin')
@@ -122,7 +122,7 @@ export default function SessionImport({ onClose, onDone }: { onClose: () => void
       await m.reload()
       const failed = toImport.length - ok
       if (failed) toast.error(`นำเข้าสำเร็จ ${ok} รายการ ไม่สำเร็จ ${failed} รายการ (ดูสาเหตุในตาราง)`)
-      else { toast.success(`นำเข้าการชาร์จ ${ok} รายการเรียบร้อย`); onDone() }
+      else { toast.success(`นำเข้าการชาร์จ ${ok} รายการเรียบร้อย`); const ds = toImport.map((r) => r.date).sort(); onDone(ds[0], ds[ds.length - 1]) }
     } catch (e) {
       toast.error(thaiError(e))
     } finally {
