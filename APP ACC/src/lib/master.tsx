@@ -27,7 +27,7 @@ export function MasterProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     const [v, d, a, s] = await Promise.all([
       supabase.from('vehicles').select('*').order('plate_no'),
-      supabase.from('drivers').select('*').order('employee_code'),
+      supabase.from('drivers').select('*').order('full_name'),
       supabase.from('charging_apps').select('*').order('name'),
       supabase.from('app_settings').select('*'),
     ])

@@ -15,7 +15,6 @@ export default function DriverProfile() {
       <PageHeader title={`${d.full_name}${d.nickname ? ` (${d.nickname})` : ''}`}
         desc={<span className="flex flex-wrap items-center gap-2">
           <Badge tone={d.status === 'active' ? 'green' : 'gray'}>{d.status === 'active' ? 'ทำงาน' : 'พ้นสภาพ'}</Badge>
-          <span>รหัส {d.employee_code}</span>
           {d.phone && <a className="text-emerald-700" href={`tel:${d.phone}`}>{d.phone}</a>}
           {d.default_vehicle_id && <span>รถประจำ: {m.plate(d.default_vehicle_id)}</span>}
         </span>}
