@@ -9,13 +9,16 @@ import elexa from './elexa'
 import altervim from './altervim'
 import generic from './generic'
 import type { Parser } from './types'
+import { normalizeThai } from './common'
 
-export type { ParsedSession, Parser } from './types'
+export type { ParsedSession, ParsedTopup, Parser } from './types'
+export { normalizeThai, parseTopupReceipt } from './common'
 export const PARSERS: Parser[] = [ea, ptt, elexa, altervim, generic]
 
 export const getParser = (key?: string | null) => PARSERS.find((p) => p.key === key) ?? generic
 
 /** เดาแอปจากเนื้อหา */
 export function detectParser(text: string): Parser | null {
-  return PARSERS.find((p) => p.detect && p.detect.test(text)) ?? null
+  const t = normalizeThai(text)
+  return PARSERS.find((p) => p.detect && p.detect.test(t)) ?? null
 }

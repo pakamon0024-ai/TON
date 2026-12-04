@@ -81,7 +81,7 @@ export default function Documents() {
     { key: 'file_name', label: 'ไฟล์', hideOnMobile: true, render: (d) => <span className="font-medium">{d.file_name}</span> },
     { key: 'created_at', label: 'อัปโหลดเมื่อ', render: (d) => fmtDateTime(d.created_at) },
     { key: 'app', label: 'แอป', render: (d) => (d.app_id ? m.appName(d.app_id) : <span className="text-slate-400">ไม่ระบุ</span>) },
-    { key: 'items', label: 'รายการที่อ่านได้', num: true, render: (d) => d.parsed_json?.sessions?.length ?? '-' },
+    { key: 'items', label: 'รายการที่อ่านได้', num: true, render: (d) => d.parsed_json?.kind === 'topup' ? 'เติมเงิน' : d.parsed_json?.sessions?.length ?? '-' },
     { key: 'ocr', label: 'วิธีอ่าน', hideOnMobile: true, render: (d) => d.used_ocr == null ? '-' : d.parsed_json?.parser === 'gemini' ? 'Gemini' : d.used_ocr ? 'OCR ภาพ' : 'ข้อความ PDF' },
     { key: 'status', label: 'สถานะ', render: (d) => <Badge tone={docTone(d.status)} title={d.error_message ?? ''}>{DOC_STATUS[d.status]}</Badge> },
     {

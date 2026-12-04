@@ -11,6 +11,14 @@ export interface ParsedSession {
   odometer: number | null
 }
 
+/** ใบเสร็จเติมเงินเข้าแอป (Prepaid) — ไม่มี kWh/ทะเบียน ใช้บันทึกเป็น "เงินโอนเข้าแอป" */
+export interface ParsedTopup {
+  date: string | null         // YYYY-MM-DD
+  amount: number | null
+  reference_no: string | null
+  vat: number | null
+}
+
 export interface Parser {
   key: string
   label: string

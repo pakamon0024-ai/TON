@@ -1,4 +1,12 @@
-import type { ParsedSession } from './types'
+import type { ParsedSession, ParsedTopup } from './types'
+
+/**
+ * แก้ข้อความไทยจาก PDF: สระอำบางฟอนต์ออกมาเป็น ํ + า (U+0E4D U+0E32) ทำให้ "จำนวน" ค้นไม่เจอ
+ * และรวมช่องว่างซ้ำ
+ */
+export function normalizeThai(t: string) {
+  return t.replace(/\u0E4D\s*\u0E32/g, '\u0E33').replace(/[ \t\u00A0]+/g, ' ')
+}
 
 const pad = (n: number) => String(n).padStart(2, '0')
 export const num = (s?: string | null) => {
@@ -49,7 +57,7 @@ export const DATE_PATTERNS: { re: RegExp; build: (m: RegExpMatchArray) => string
 
 export function findDate(text: string): string | null {
   // ให้ความสำคัญกับบรรทัดที่มีคำว่าวันที่/เวลาเริ่มก่อน
-  const labelled = text.match(/(?:วันที่|เวลาเริ่ม|เริ่มชาร์จ|Start(?:\s*Time)?|Date)[^\n]{0,40}/i)?.[0]
+  const labelled = text.match(/(?:วันที่|เวลาเริ่ม|เริ่มชาร์จ|Start(?:\s*Time)?|Date)[\s\S]{0,40}/i)?.[0]
   for (const src of [labelled, text]) {
     if (!src) continue
     for (const p of DATE_PATTERNS) {
@@ -69,10 +77,12 @@ export const PRICE = [
   /(?:ราคาต่อหน่วย|ราคา\/หน่วย|อัตรา(?:ค่าไฟ)?|Unit\s*Price|Rate)\s*[:：]?\s*([\d.]+)/i,
 ]
 export const TOTAL = [
-  /(?:ยอดรวมทั้งสิ้น|รวมทั้งสิ้น|ยอดชำระ(?:สุทธิ)?|ยอดรวม|จำนวนเงินรวม|Grand\s*Total|Total\s*Amount|Amount\s*Paid|Total)\s*(?:\(.*?\))?\s*[:：]?\s*(?:฿|THB)?\s*([\d,]+\.\d{2})/i,
+  /(?:ราคารวมสุทธิ|ยอดสุทธิ|ยอดรวมทั้งสิ้น|รวมทั้งสิ้น|ยอดชำระ(?:สุทธิ)?|ยอดรวม|จำนวนเงินรวม|Grand\s*Total|Total\s*Amount|Amount\s*Paid|Total)\s*(?:\(.*?\))?\s*[:：]?\s*(?:฿|THB)?\s*([\d,]+\.\d{2})/i,
   /([\d,]+\.\d{2})\s*(?:บาท|THB)/i,
 ]
 export const RECEIPT = [
+  // ใบกำกับภาษีอิเล็กทรอนิกส์: "เลขที่" แล้วตามด้วยรหัสเอกสาร เช่น IW20261125082004 (อาจอยู่คนละบรรทัด)
+  /เลขที่\s*[:：]?\s*\n?\s*([A-Z]{1,5}\d{6,}[A-Z0-9\-]*)/,
   /(?:เลขที่ใบเสร็จ(?:รับเงิน)?|เลขที่ใบกำกับ(?:ภาษี)?|เลขที่เอกสาร|เลขที่รายการ|Receipt\s*(?:No\.?|Number|#)|Invoice\s*(?:No\.?|Number)|Transaction\s*(?:ID|No\.?)|Order\s*(?:ID|No\.?))\s*[:：#]?\s*([A-Z0-9][A-Z0-9\-/]{4,})/i,
 ]
 export const STATION = [
@@ -123,6 +133,22 @@ export function parseBlock(block: string, o: GenericOptions = {}): ParsedSession
   }
 }
 
-export function genericParse(text: string, o: GenericOptions = {}): ParsedSession[] {
+/** ถ้าเป็นใบเสร็จเติมเงิน/Prepaid (ไม่มีหน่วย kWh) คืนข้อมูลเติมเงิน ไม่ใช่ใบเสร็จการชาร์จ */
+export function parseTopupReceipt(raw: string): ParsedTopup | null {
+  const text = normalizeThai(raw)
+  const isTopup = /Prepaid|Pre-paid|เติมเงิน|Top\s*-?\s*up|เติม\s*Wallet|Wallet\s*Top/i.test(text)
+  const hasKwh = /\d\s*kWh(?!\s*\/)/i.test(text)
+  if (!isTopup || hasKwh) return null
+  const d = findDate(text)
+  return {
+    date: d ? d.slice(0, 10) : null,
+    amount: findNum(text, TOTAL),
+    reference_no: findStr(text, RECEIPT),
+    vat: findNum(text, [/VAT\s*(?:7\s*%)?\s*([\d,]+\.\d{2})/i, /ภาษีมูล\S*\s*[:：]?\s*([\d,]+\.\d{2})/]),
+  }
+}
+
+export function genericParse(raw: string, o: GenericOptions = {}): ParsedSession[] {
+  const text = normalizeThai(raw)
   return splitBlocks(text).map((b) => parseBlock(b, o)).filter((s) => s.kwh != null || s.total != null)
 }

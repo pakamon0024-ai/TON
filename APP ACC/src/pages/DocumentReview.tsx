@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { AlertTriangle, ArrowLeft, CheckCheck, ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCheck, ExternalLink, Plus, Trash2, Wallet } from 'lucide-react'
 import { signedUrl, supabase } from '@/lib/supabase'
 import { useMaster } from '@/lib/master'
 import { useAsync } from '@/lib/useAsync'
-import { fmtDateTime, fmtMoney, fmtNum, fromLocalInput, round2, thaiError, toLocalInput } from '@/lib/format'
+import { fmtDate, fmtDateTime, fmtMoney, fmtNum, fromLocalInput, round2, thaiError, toLocalInput } from '@/lib/format'
 import { evaluate, getPrevOdometer, numOrNull } from '@/lib/sessions'
 import { matchDriver, matchVehicle, type Conf } from '@/lib/ocr/match'
-import type { ParsedSession } from '@/lib/ocr/parsers'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, Skeleton, Tabs, cn } from '@/components/ui'
-import { DOC_STATUS, type Doc, type Session } from '@/lib/types'
+import { detectParser, getParser, parseTopupReceipt, type ParsedSession, type ParsedTopup } from '@/lib/ocr/parsers'
+import { useAuth } from '@/lib/auth'
+import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Skeleton, Tabs, cn } from '@/components/ui'
+import { DOC_STATUS, type Doc, type Session, type Topup } from '@/lib/types'
 import { docTone } from './Documents'
 
 type FieldKey = 'charged_at' | 'vehicle_id' | 'driver_id' | 'app_id' | 'station_name' | 'kwh' | 'price_per_kwh' | 'total_amount' | 'odometer_current' | 'receipt_no'
@@ -28,24 +29,46 @@ export default function DocumentReview() {
   const [prevs, setPrevs] = useState<Record<string, number | null>>({})
   const [busy, setBusy] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
+  const [mode, setMode] = useState<'sessions' | 'topup' | null>(null)
 
   const { data, loading } = useAsync(async () => {
     const { data: doc, error } = await supabase.from('documents').select('*').eq('id', id).single()
     if (error) throw error
-    const [url, linked] = await Promise.all([
+    const [url, linked, topups] = await Promise.all([
       signedUrl('charging-pdfs', doc.file_path).catch(() => null),
       supabase.from('charging_sessions').select('*').eq('document_id', id).order('charged_at'),
+      supabase.from('topups').select('*').eq('slip_url', `pdf:${doc.file_path}`),
     ])
-    return { doc: doc as Doc, url, linked: (linked.data ?? []) as Session[] }
+    return { doc: doc as Doc, url, linked: (linked.data ?? []) as Session[], topups: (topups.data ?? []) as Topup[] }
   }, [id])
   const doc = data?.doc
 
   // สร้างแถวฟอร์มจากผลที่ parser อ่านได้ + จับคู่ข้อมูลหลัก
+  // แอป: ที่บันทึกไว้ หรือเดาจากเนื้อหา PDF
+  const docAppId = useMemo(() => {
+    if (!doc) return null
+    if (doc.app_id) return doc.app_id
+    const det = doc.raw_text ? detectParser(doc.raw_text) : null
+    return det ? m.apps.find((a) => a.pdf_parser === det.key)?.id ?? null : null
+  }, [doc, m.apps])
+
+  // ใบเสร็จเติมเงิน (Prepaid): อ่านจากผลเดิม หรืออ่านซ้ำจากข้อความดิบ (เอกสารที่อัปโหลดก่อนรองรับ)
+  const topupParsed = useMemo<ParsedTopup | null>(() => {
+    if (!doc) return null
+    if (doc.parsed_json?.kind === 'topup') return doc.parsed_json.topup
+    if (!doc.parsed_json?.sessions?.length && doc.raw_text) return parseTopupReceipt(doc.raw_text)
+    return null
+  }, [doc])
+
   useEffect(() => {
     if (!doc || m.loading || rows) return
-    const parsed: ParsedSession[] = doc.parsed_json?.sessions ?? []
-    const list = (parsed.length ? parsed : [{} as ParsedSession]).map((p) => buildRow(p, doc.app_id))
+    let parsed: ParsedSession[] = doc.parsed_json?.sessions ?? []
+    if (!parsed.length && doc.raw_text && doc.parsed_json?.parser !== 'gemini') {
+      parsed = getParser(doc.parsed_json?.parser).parse(doc.raw_text)
+    }
+    const list = (parsed.length ? parsed : [{} as ParsedSession]).map((p) => buildRow(p, docAppId))
     setRows(list)
+    setMode(topupParsed ? 'topup' : 'sessions')
   }, [doc, m.loading])
 
   function buildRow(p: Partial<ParsedSession>, appId: string | null): Row {
@@ -160,8 +183,14 @@ export default function DocumentReview() {
   )
 
   const dataPane = confirmed ? (
-    <Card title={`รายการที่สร้างจากเอกสารนี้ (${data.linked.length})`}>
+    <Card title={`รายการที่สร้างจากเอกสารนี้ (${data.linked.length + data.topups.length})`}>
       <ul className="divide-y text-sm">
+        {data.topups.map((t) => (
+          <li key={t.id} className="flex flex-wrap justify-between gap-2 py-2">
+            <span><Badge tone="blue">เงินโอนเข้าแอป</Badge> {fmtDate(t.transfer_date)} · {m.appName(t.app_id)} · <Link to={`/vehicles/${t.vehicle_id}`} className="text-emerald-700">{m.plate(t.vehicle_id)}</Link> · {m.driverName(t.driver_id)}</span>
+            <span className="tnum">฿{fmtMoney(t.amount)}{t.reference_no ? ` · ${t.reference_no}` : ''}</span>
+          </li>
+        ))}
         {data.linked.map((s) => (
           <li key={s.id} className="flex flex-wrap justify-between gap-2 py-2">
             <span>{fmtDateTime(s.charged_at)} · <Link to={`/vehicles/${s.vehicle_id}`} className="text-emerald-700">{m.plate(s.vehicle_id)}</Link> · {m.driverName(s.driver_id)}</span>
@@ -173,16 +202,24 @@ export default function DocumentReview() {
   ) : (
     <div className="space-y-3">
       {doc.status === 'failed' && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">อ่านไฟล์ไม่สำเร็จ: {doc.error_message} — กรอกข้อมูลเองได้ หรือกลับไปกด “ลองใหม่”</div>}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-slate-600">บันทึกเอกสารนี้เป็น</span>
+        <Tabs value={mode ?? 'sessions'} onChange={setMode} items={[{ value: 'sessions', label: 'การชาร์จ' }, { value: 'topup', label: 'เงินโอนเข้าแอป' }]} />
+      </div>
+      {mode === 'topup' ? (
+        <TopupReview doc={doc} parsed={topupParsed} appId={docAppId} onDone={() => nav('/documents')} />
+      ) : <>
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
         ระดับความมั่นใจ: {(['high', 'medium', 'low'] as Conf[]).map((c) => <span key={c} className="inline-flex items-center gap-1"><span className={cn('h-2 w-2 rounded-full', CONF_DOT[c])} />{CONF_LABEL[c]}</span>)}
         <span>· ช่องสีเหลือง = จับคู่ไม่ได้ ให้เลือกเอง</span>
       </div>
-      {rows?.map((r, i) => <RowEditor key={r.key} idx={i} row={r} prev={prevFor(r)} onChange={(k, v) => setField(r.key, k, v)}
-        onRemove={rows.length > 1 ? () => setRows(rows.filter((x) => x.key !== r.key)) : undefined} />)}
+      {(rows ?? []).map((r, i) => <RowEditor key={r.key} idx={i} row={r} prev={prevFor(r)} onChange={(k, v) => setField(r.key, k, v)}
+        onRemove={rows!.length > 1 ? () => setRows(rows!.filter((x) => x.key !== r.key)) : undefined} />)}
       <div className="flex flex-wrap justify-between gap-2">
         <Button variant="outline" onClick={() => setRows([...(rows ?? []), buildRow({}, doc.app_id)])}><Plus className="h-4 w-4" />เพิ่มรายการ</Button>
         <Button onClick={confirmAll} loading={busy}><CheckCheck className="h-4 w-4" />ยืนยัน {rows?.length ?? 0} รายการ</Button>
       </div>
+      </>}
       {doc.raw_text && (
         <div className="text-sm">
           <button className="text-slate-500 underline" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'ซ่อน' : 'แสดง'}ข้อความดิบที่อ่านได้ (ใช้ปรับ parser)</button>
@@ -269,6 +306,93 @@ function RowEditor({ idx, row, prev, onChange, onRemove }: {
       {[...ev.errors, ...ev.warnings].map((w) => (
         <p key={w} className={cn('mt-1 flex gap-1.5 text-sm', ev.errors.includes(w) ? 'text-red-600' : 'text-amber-700')}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{w}</p>
       ))}
+    </Card>
+  )
+}
+
+/** ใบเสร็จเติมเงินเข้าแอป (Prepaid) -> บันทึกเป็นรายการ "เงินโอนเข้าแอป" */
+function TopupReview({ doc, parsed, appId, onDone }: { doc: Doc; parsed: ParsedTopup | null; appId: string | null; onDone: () => void }) {
+  const m = useMaster()
+  const { can } = useAuth()
+  const [f, setF] = useState({
+    transfer_date: parsed?.date ?? '', app_id: appId ?? '', amount: parsed?.amount?.toString() ?? '',
+    reference_no: parsed?.reference_no ?? '', vehicle_id: '', driver_id: '', note: '',
+  })
+  const [busy, setBusy] = useState(false)
+  const set = (k: keyof typeof f, v: string) => setF((p) => {
+    const n = { ...p, [k]: v }
+    if (k === 'vehicle_id' && v && !p.driver_id) n.driver_id = m.defaultDriverFor(v)?.id ?? ''
+    return n
+  })
+  const need = (v: string) => (!v ? 'border-yellow-400 bg-yellow-50' : '')
+
+  async function save() {
+    if (!can('admin', 'account')) return toast.error('บันทึกเงินโอนเข้าแอปได้เฉพาะฝ่ายบัญชีหรือ admin')
+    const amount = numOrNull(f.amount)
+    if (!f.transfer_date || !f.app_id || !f.vehicle_id || !f.driver_id || !amount || amount <= 0)
+      return toast.error('กรอกให้ครบ: วันที่ แอป ยอดเงิน ทะเบียน พนักงาน')
+    setBusy(true)
+    try {
+      if (f.reference_no.trim()) {
+        const { data: dup } = await supabase.from('topups').select('id').eq('app_id', f.app_id).eq('reference_no', f.reference_no.trim()).limit(1)
+        if (dup?.length) throw new Error(`เลขที่ใบเสร็จ ${f.reference_no} เคยบันทึกเงินโอนแล้ว`)
+      }
+      const { error } = await supabase.from('topups').insert({
+        transfer_date: f.transfer_date, app_id: f.app_id, amount, reference_no: f.reference_no.trim() || null,
+        vehicle_id: f.vehicle_id, driver_id: f.driver_id, slip_url: `pdf:${doc.file_path}`,
+        note: f.note.trim() || `จากใบเสร็จ ${doc.file_name}`,
+      })
+      if (error) throw error
+      await supabase.from('documents').update({ status: 'confirmed', app_id: f.app_id }).eq('id', doc.id)
+      toast.success(`บันทึกเงินโอนเข้าแอป ฿${fmtMoney(amount)} เรียบร้อย`)
+      onDone()
+    } catch (e) {
+      toast.error(thaiError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><Wallet className="h-5 w-5 text-emerald-600" />ใบเสร็จเติมเงินเข้าแอป</span>}>
+      <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-800">
+        เอกสารนี้เป็นใบเสร็จ<b>เติมเงิน (Prepaid)</b> ไม่ใช่ใบเสร็จการชาร์จ จึงไม่มี kWh และเลขไมล์ — ระบบอ่านวันที่ ยอดเงิน และเลขที่ใบเสร็จให้แล้ว
+        เหลือเลือก<b>ทะเบียนและพนักงาน</b>ที่รับเงินนี้
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="วันที่โอน" required><Input type="date" className={need(f.transfer_date)} value={f.transfer_date} onChange={(e) => set('transfer_date', e.target.value)} />
+        </Field>
+        <Field label="แอป" required>
+          <Select className={need(f.app_id)} value={f.app_id} onChange={(e) => set('app_id', e.target.value)}>
+            <option value="">— เลือก —</option>
+            {m.apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="ยอดเงิน (บาท)" required hint={parsed?.vat != null ? `รวม VAT 7% (${fmtMoney(parsed.vat)} บาท) แล้ว` : undefined}>
+          <Input type="number" inputMode="decimal" step="0.01" className={cn('tnum text-right', need(f.amount))} value={f.amount} onChange={(e) => set('amount', e.target.value)} />
+        </Field>
+        <Field label="เลขที่ใบเสร็จ / เลขอ้างอิง">
+          <Input value={f.reference_no} onChange={(e) => set('reference_no', e.target.value)} />
+        </Field>
+        <Field label="ทะเบียน" required>
+          <Select className={need(f.vehicle_id)} value={f.vehicle_id} onChange={(e) => set('vehicle_id', e.target.value)}>
+            <option value="">— เลือก —</option>
+            {m.vehicles.map((v) => <option key={v.id} value={v.id}>{v.plate_no}</option>)}
+          </Select>
+        </Field>
+        <Field label="พนักงาน" required>
+          <Select className={need(f.driver_id)} value={f.driver_id} onChange={(e) => set('driver_id', e.target.value)}>
+            <option value="">— เลือก —</option>
+            {m.drivers.filter((d) => d.status === 'active' || d.id === f.driver_id).map((d) => <option key={d.id} value={d.id}>{d.full_name}</option>)}
+          </Select>
+        </Field>
+        <Field label="หมายเหตุ" className="sm:col-span-2">
+          <Input value={f.note} placeholder={`จากใบเสร็จ ${doc.file_name}`} onChange={(e) => set('note', e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 flex justify-end">
+        <Button onClick={save} loading={busy}><CheckCheck className="h-4 w-4" />บันทึกเงินโอนเข้าแอป</Button>
+      </div>
     </Card>
   )
 }

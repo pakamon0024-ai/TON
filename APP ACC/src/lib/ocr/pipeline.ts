@@ -2,7 +2,7 @@ import { supabase } from '../supabase'
 import { bkkDate } from '../format'
 import type { ChargingApp, Doc } from '../types'
 import { extractPdfText, sha256, type Progress } from './extract'
-import { detectParser, getParser } from './parsers'
+import { detectParser, getParser, parseTopupReceipt, type ParsedTopup } from './parsers'
 
 export const MAX_SIZE = 10 * 1024 * 1024
 
@@ -37,6 +37,7 @@ export async function processDocument(doc: Doc, buffer: ArrayBuffer | null, apps
     let sessions: any[] = []
     let parserKey = ''
     let appId = doc.app_id
+    let topup: ParsedTopup | null = null
 
     if (useGemini) {
       progress(0.2, 'ส่งให้ Gemini อ่านเอกสาร…')
@@ -69,15 +70,23 @@ export async function processDocument(doc: Doc, buffer: ArrayBuffer | null, apps
       if (!appId && detected) appId = apps.find((a) => a.pdf_parser === detected.key)?.id ?? null
       sessions = parser.parse(raw)
     }
+    // ใบเสร็จเติมเงิน (Prepaid) ไม่มีรายการชาร์จ -> บันทึกเป็นเงินโอนเข้าแอป
+    if (!sessions.length) {
+      topup = parseTopupReceipt(raw)
+      if (topup && !appId) {
+        const det = detectParser(raw)
+        appId = det ? apps.find((a) => a.pdf_parser === det.key)?.id ?? null : null
+      }
+    }
 
-    if (!raw.trim() && !sessions.length) throw new Error('อ่านข้อความจากไฟล์ไม่ได้')
+    if (!raw.trim() && !sessions.length && !topup) throw new Error('อ่านข้อความจากไฟล์ไม่ได้')
     const { error } = await supabase.from('documents').update({
       status: 'review', raw_text: raw, used_ocr: usedOcr, app_id: appId,
-      parsed_json: { parser: parserKey, sessions, parsed_at: new Date().toISOString() },
+      parsed_json: { kind: topup ? 'topup' : 'sessions', parser: parserKey, sessions, topup, parsed_at: new Date().toISOString() },
     }).eq('id', doc.id)
     if (error) throw error
-    progress(1, sessions.length ? `พบ ${sessions.length} รายการ รอตรวจ` : 'ไม่พบรายการอัตโนมัติ — กรอกเองในหน้าตรวจ')
-    return sessions.length
+    progress(1, topup ? 'ใบเสร็จเติมเงินเข้าแอป รอตรวจ' : sessions.length ? `พบ ${sessions.length} รายการ รอตรวจ` : 'ไม่พบรายการอัตโนมัติ — กรอกเองในหน้าตรวจ')
+    return topup ? 1 : sessions.length
   } catch (e: any) {
     await supabase.from('documents').update({ status: 'failed', error_message: e?.message ?? String(e) }).eq('id', doc.id)
     throw e

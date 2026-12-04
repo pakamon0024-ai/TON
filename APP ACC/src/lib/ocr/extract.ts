@@ -1,5 +1,6 @@
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { normalizeThai } from './parsers/common'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -60,7 +61,7 @@ export async function extractPdfText(data: ArrayBuffer, progress: Progress) {
     pages.push(text)
   }
   progress(1, 'อ่านข้อความเสร็จ')
-  return { text: pages.join('\n\n--- หน้าใหม่ ---\n\n'), pages: pdf.numPages, usedOcr }
+  return { text: normalizeThai(pages.join('\n\n--- หน้าใหม่ ---\n\n')), pages: pdf.numPages, usedOcr }
 }
 
 export async function sha256(buf: ArrayBuffer) {

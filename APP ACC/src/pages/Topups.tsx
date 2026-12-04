@@ -40,7 +40,7 @@ export default function Topups() {
   const writable = can('admin', 'account')
 
   async function openSlip(path: string) {
-    try { window.open(await signedUrl('slips', path), '_blank') } catch (e) { toast.error(thaiError(e)) }
+    try { window.open(path.startsWith('pdf:') ? await signedUrl('charging-pdfs', path.slice(4)) : await signedUrl('slips', path), '_blank') } catch (e) { toast.error(thaiError(e)) }
   }
   async function remove(t: Topup) {
     if (!confirm(`ลบรายการโอน ${fmtMoney(t.amount)} บาท ของ ${m.plate(t.vehicle_id)} ?`)) return
