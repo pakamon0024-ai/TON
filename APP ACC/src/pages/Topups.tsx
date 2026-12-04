@@ -159,7 +159,7 @@ function TopupForm({ initial, onClose, onSaved }: { initial: Partial<Topup>; onC
         <Field label="ทะเบียนรถ" required>
           <Select value={f.vehicle_id} onChange={(e) => pickVehicle(e.target.value)}>
             <option value="">— เลือก —</option>
-            {m.vehicles.filter((v) => v.status !== 'inactive' || v.id === f.vehicle_id).map((v) => <option key={v.id} value={v.id}>{v.plate_no} {v.plate_province}</option>)}
+            {m.vehicles.filter((v) => v.status !== 'inactive' || v.id === f.vehicle_id).map((v) => <option key={v.id} value={v.id}>{v.plate_no} {v.plate_province !== '-' ? v.plate_province : ''}</option>)}
           </Select>
         </Field>
         <Field label="พนักงานขับรถ" hint="ไม่บังคับ — เติมจากพนักงานประจำรถให้อัตโนมัติ">
@@ -212,13 +212,15 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         const amount = toNumber(r['ยอดเงิน'])
         const notes: string[] = []
         if (!date) errors.push('วันที่ไม่ถูกต้อง')
-        if (!v) errors.push('ไม่พบทะเบียน')
+        const plateText = String(r['ทะเบียน'] ?? '').trim()
+        if (!plateText) errors.push('ไม่มีทะเบียน')
         if (!appName) errors.push('ไม่มีชื่อแอป')
         if (!(amount > 0)) errors.push('ยอดเงินไม่ถูกต้อง')
         if (!d) notes.push(code ? `ไม่พบรหัส ${code} — กรอกภายหลังได้` : 'ไม่ระบุพนักงาน — กรอกภายหลังได้')
+        if (plateText && !v) notes.push(`เพิ่ม "${plateText}" เป็นรายการใหม่ในหน้ารถ`)
         if (appName && !a) notes.push(`แอปใหม่ "${appName}" จะเพิ่มให้อัตโนมัติ`)
         return {
-          i: i + 2, errors, notes, date, plate: r['ทะเบียน'], driver: d?.full_name ?? '', app: a?.name ?? appName, newApp: appName && !a ? appName : null, amount,
+          i: i + 2, errors, notes, date, plate: r['ทะเบียน'], driver: d?.full_name ?? '', app: a?.name ?? appName, newApp: appName && !a ? appName : null, newPlate: plateText && !v ? plateText : null, amount,
           payload: { transfer_date: date, vehicle_id: v?.id, driver_id: d?.id ?? null, app_id: a?.id, amount, reference_no: String(r['เลขอ้างอิง'] ?? '') || null, note: String(r['หมายเหตุ'] ?? '') || null },
         }
       }))
@@ -239,13 +241,21 @@ function TopupImport({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         if (error) throw new Error(`เพิ่มแอปใหม่ไม่ได้ (${newApps.join(', ')}): ${thaiError(error)} — ให้ admin เพิ่มในหน้าตั้งค่าก่อน`)
         data!.forEach((a: any) => { created[a.name] = a.id })
       }
-      const payload = valid.map((r) => ({ ...r.payload, app_id: r.payload.app_id ?? created[r.newApp] }))
+      // ทะเบียนที่ไม่มีในระบบ (เช่น "เทรลเลอร์") เพิ่มตามข้อความในไฟล์ แสดงผลตามนั้น
+      const newPlates = [...new Set(valid.map((r) => r.newPlate).filter(Boolean))] as string[]
+      const plates: Record<string, string> = {}
+      if (newPlates.length) {
+        const { data, error } = await supabase.from('vehicles').insert(newPlates.map((p) => ({ plate_no: p, plate_province: '-' }))).select('id, plate_no')
+        if (error) throw new Error(`เพิ่มทะเบียนใหม่ไม่ได้ (${newPlates.join(', ')}): ${thaiError(error)} — ให้ admin เพิ่มในหน้ารถก่อน`)
+        data!.forEach((v: any) => { plates[v.plate_no] = v.id })
+      }
+      const payload = valid.map((r) => ({ ...r.payload, app_id: r.payload.app_id ?? created[r.newApp], vehicle_id: r.payload.vehicle_id ?? plates[r.newPlate] }))
       const { error } = await supabase.from('topups').insert(payload)
       if (error) {
         if (/driver_id/.test(error.message ?? '') && /null/.test(error.message ?? '')) throw new Error('ฐานข้อมูลยังบังคับให้ระบุพนักงาน — ให้รันไฟล์ supabase/migrations/002_topup_driver_optional.sql ใน Supabase SQL Editor ก่อน')
         throw error
       }
-      if (newApps.length) await m.reload()
+      if (newApps.length || newPlates.length) await m.reload()
       toast.success(`นำเข้า ${valid.length} รายการเรียบร้อย${valid.some((r) => !r.payload.driver_id) ? ' — รายการที่ยังไม่ระบุพนักงาน แก้เพิ่มได้ที่ปุ่มดินสอ' : ''}`)
       onSaved()
     } catch (e) {
