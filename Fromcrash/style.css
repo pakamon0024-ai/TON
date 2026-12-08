@@ -996,6 +996,18 @@ body {
 .print-doc.pc-voucher-doc .print-sig-date { font-size: 12px; }
 .print-doc.pc-voucher-doc .print-sig-line { margin: 34px 12px 4px; }
 
+/* ลายเซ็นยืนพื้นอยู่ล่างสุดของหน้า A4 และเว้นระยะบรรทัดไม่ให้ติดกัน */
+.print-doc.pc-voucher-doc { display: flex; flex-direction: column; width: 720px; min-height: 1030px; margin: 0 auto; box-sizing: border-box; line-height: 1.8; }
+.print-doc.pc-voucher-doc > * { flex-shrink: 0; }
+.print-doc.pc-voucher-doc .print-info { gap: 12px 20px; margin: 6px 0 12px; }
+.print-doc.pc-voucher-doc table.expense-table th,
+.print-doc.pc-voucher-doc table.expense-table td { padding: 9px 8px; }
+.print-doc.pc-voucher-doc .print-total { margin-top: 10px; }
+.print-doc.pc-voucher-doc .print-sigs { margin-top: auto; padding-top: 24px; }
+.print-doc.pc-voucher-doc .print-sig-line { margin: 48px 12px 10px; }
+.print-doc.pc-voucher-doc .print-sig-name,
+.print-doc.pc-voucher-doc .print-sig-date { margin-top: 8px; }
+
 /* ตารางรายการค่าใช้จ่าย (ใบสำคัญจ่ายเงินสดย่อย/หนังสือขออนุมัติสำรองจ่าย) — เดิม width:100% ทำให้ตารางกว้างเกินไปเวลามีแค่ 1-2 รายการ
    สั้นๆ ดูโหว่ๆ ลดความกว้างและจัดกึ่งกลางหน้าแทน ให้ดูพอดีกับเนื้อหาโดยไม่ต้องยืดเต็มหน้ากระดาษ */
 .print-doc table.expense-table { width: 90%; margin: 8px auto; }

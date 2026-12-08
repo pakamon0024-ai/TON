@@ -996,15 +996,7 @@ function showPettyCashPrint(data) {
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('printModal').classList.add('show');
   currentPrintFn = () => {
-    const el = document.getElementById('modalBody');
-    html2pdf().set({
-      margin: [8, 8, 8, 8],
-      filename: `เงินสดย่อย_${data.docno}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      pagebreak: { mode: ['css', 'avoid-all'] }
-    }).from(el).save();
+    savePdfOnePage(document.getElementById('modalBody'), `เงินสดย่อย_${data.docno}.pdf`);
   };
 }
 
@@ -1238,7 +1230,7 @@ function doPrint() {
 }
 
 function printDocument() {
-  const memo = document.querySelector('#modalBody .ap-memo-doc, #modalBody .poa-doc');
+  const memo = document.querySelector('#modalBody .ap-memo-doc, #modalBody .poa-doc, #modalBody .pc-voucher-doc');
   if (memo) { printOnePage(document.getElementById('modalBody')); return; }
   window.print();
 }
