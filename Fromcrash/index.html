@@ -703,38 +703,25 @@
               </div>
             </div>
 
+            <div class="fieldset-title">ลายเซ็นท้ายเอกสาร</div>
             <div class="form-row-3">
               <div class="form-group">
-                <label>ข้าพเจ้า (ผู้ตั้งเบิก)</label>
+                <label>จัดทำโดย</label>
                 <select id="rc-requester">
-                  <option value="">-- เลือกผู้ตั้งเบิก --</option>
+                  <option value="">-- เลือกผู้จัดทำ --</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>ตำแหน่ง</label>
-                <input type="text" id="rc-position" placeholder="เช่น จป.วิชาชีพ" />
-              </div>
-              <div class="form-group">
-                <label>ผู้เบิกจ่ายเงิน</label>
+                <label>ตรวจสอบโดย</label>
                 <select id="rc-payer">
-                  <option value="">-- เลือกผู้เบิกจ่ายเงิน --</option>
+                  <option value="">-- เลือกผู้ตรวจสอบ --</option>
                 </select>
               </div>
-            </div>
-
-            <div class="fieldset-title">ผู้อนุมัติประจำ (แก้ไขได้หากมีการเปลี่ยนแปลงตัวบุคคล)</div>
-            <div class="form-row-3">
               <div class="form-group">
-                <label>ผู้จัดการทั่วไป</label>
-                <input type="text" id="rc-gm" value="คุณนภาวรรณ คำภานุช" />
-              </div>
-              <div class="form-group">
-                <label>รองประธาน (ผู้อนุมัติ)</label>
-                <input type="text" id="rc-vp" value="คุณภิตินันท์ คำภานุช" />
-              </div>
-              <div class="form-group">
-                <label>ประธาน (ผู้อนุมัติ)</label>
-                <input type="text" id="rc-director" value="คุณนิธิโรจน์ คำภานุช" />
+                <label>อนุมัติโดย</label>
+                <select id="rc-approver">
+                  <option value="">-- เลือกผู้อนุมัติ --</option>
+                </select>
               </div>
             </div>
 
@@ -5848,7 +5835,7 @@
   <div id="appVersionTag" style="position:fixed;right:8px;bottom:4px;font-size:11px;color:#94a3b8;z-index:5;pointer-events:none;">v20261106e</div>
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-  <script src="app.js?v=20261209g"></script>
+  <script src="app.js?v=20261209h"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
   <script src="claims.js"></script>

@@ -185,8 +185,9 @@ function syncRequesterDropdowns() {
     'ap-reviewer': '-- เลือกผู้ตรวจสอบ --',
     'pc-approver': '-- เลือกผู้อนุมัติ --',
     'ap-approver': '-- เลือกผู้อนุมัติ --',
-    'rc-requester': '-- เลือกผู้ตั้งเบิก --',
-    'rc-payer': '-- เลือกผู้เบิกจ่ายเงิน --',
+    'rc-requester': '-- เลือกผู้จัดทำ --',
+    'rc-payer': '-- เลือกผู้ตรวจสอบ --',
+    'rc-approver': '-- เลือกผู้อนุมัติ --',
   };
   const list = (typeof mdRequesters !== 'undefined') ? mdRequesters : [];
   Object.keys(placeholders).forEach(id => {
@@ -722,13 +723,10 @@ function getReceiptCertData() {
     date: document.getElementById('rc-date').value,
     dept: document.getElementById('rc-dept').value,
     requester: document.getElementById('rc-requester').value,
-    position: document.getElementById('rc-position').value,
     cycle: document.getElementById('rc-cycle').value,
     subject: document.getElementById('rc-subject').value,
     payer: document.getElementById('rc-payer').value,
-    gm: document.getElementById('rc-gm').value,
-    vp: document.getElementById('rc-vp').value,
-    director: document.getElementById('rc-director').value,
+    approver: document.getElementById('rc-approver').value,
     items, total,
   };
 }
@@ -744,8 +742,8 @@ function saveReceiptCert() {
     if (idx >= 0) {
       records[idx] = {
         ...records[idx],
-        docno: data.docno, date: data.date, dept: data.dept, requester: data.requester, position: data.position,
-        payer: data.payer, gm: data.gm, vp: data.vp, director: data.director, items: data.items, total: data.total,
+        docno: data.docno, date: data.date, dept: data.dept, requester: data.requester,
+        payer: data.payer, approver: data.approver, items: data.items, total: data.total,
         data: data,
       };
       savedRecord = records[idx];
@@ -760,11 +758,8 @@ function saveReceiptCert() {
       date: data.date,
       dept: data.dept,
       requester: data.requester,
-      position: data.position,
       payer: data.payer,
-      gm: data.gm,
-      vp: data.vp,
-      director: data.director,
+      approver: data.approver,
       items: data.items,
       total: data.total,
       status: 'pending',
@@ -792,7 +787,6 @@ function clearReceiptCert() {
   setToday();
   autoDocNo();
   document.getElementById('rc-dept').value = '';
-  document.getElementById('rc-position').value = '';
   document.getElementById('rc-cycle').value = '';
   document.getElementById('rc-subject').value = '';
   showToast('ล้างข้อมูลแล้ว', 'warning');
@@ -803,12 +797,8 @@ function loadReceiptCertForEdit(data, recordId) {
   document.getElementById('rc-docno').value = data.docno || '';
   document.getElementById('rc-date').value = data.date || '';
   document.getElementById('rc-dept').value = data.dept || '';
-  document.getElementById('rc-position').value = data.position || '';
   document.getElementById('rc-cycle').value = data.cycle || '';
   document.getElementById('rc-subject').value = data.subject !== undefined ? data.subject : 'ขอรับรองแทนใบเสร็จรับเงิน';
-  if (data.gm) document.getElementById('rc-gm').value = data.gm;
-  if (data.vp) document.getElementById('rc-vp').value = data.vp;
-  if (data.director) document.getElementById('rc-director').value = data.director;
 
   const n = rcNormalize(data);
   rcMode = n.mode; rcCols = n.cols; rcRows = n.rows.length ? n.rows : [rcBlankRow()];
@@ -817,6 +807,7 @@ function loadReceiptCertForEdit(data, recordId) {
 
   setSelectValueSafe('rc-requester', data.requester || '');
   setSelectValueSafe('rc-payer', data.payer || '');
+  setSelectValueSafe('rc-approver', data.approver || data.gm || '');
 
   document.getElementById('rc-edit-docno').textContent = data.docno || '';
   document.getElementById('rc-edit-banner').style.display = 'flex';
@@ -1141,7 +1132,7 @@ function buildReceiptCertDoc(data) {
       <table class="rc-sig-table"><tr>
         ${sigBox('จัดทำโดย', data.requester)}
         ${sigBox('ตรวจสอบโดย', data.payer)}
-        ${sigBox('อนุมัติโดย', data.gm)}
+        ${sigBox('อนุมัติโดย', data.approver || data.gm)}
       </tr></table>
     </div>
   `;
