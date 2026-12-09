@@ -1026,15 +1026,7 @@ function showReceiptCertPrint(data) {
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('printModal').classList.add('show');
   currentPrintFn = () => {
-    const el = document.getElementById('modalBody');
-    html2pdf().set({
-      margin: [8, 8, 8, 8],
-      filename: `ใบรับรองแทนใบเสร็จ_${data.docno}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      pagebreak: { mode: ['css', 'avoid-all'] }
-    }).from(el).save();
+    savePdfOnePage(document.getElementById('modalBody'), `ใบรับรองแทนใบเสร็จ_${data.docno}.pdf`);
   };
 }
 
@@ -1130,47 +1122,43 @@ function buildApprovalDoc(data) {
 }
 
 function buildReceiptCertDoc(data) {
+  // เลย์เอาต์แบบ "บันทึกภายใน": เลขที่ซ้าย/วันที่ขวา -> เรื่อง/เรียน -> ตารางขอบดำ -> ประโยคปิด -> ตารางลายเซ็นพร้อมช่อง Date
   const rows = (data.items || []).map(item => `
     <tr>
-      <td>${item.date ? formatDate(item.date) : ''}</td>
+      <td class="c">${item.date ? formatDate(item.date) : ''}</td>
       <td>${escapeHtml(item.item)}</td>
-      <td style="text-align:center">${escapeHtml(item.billNo || '')}</td>
-      <td style="text-align:right">${item.amount ? formatMoney(item.amount) : ''}</td>
+      <td class="c">${escapeHtml(item.billNo || '')}</td>
+      <td class="r">${item.amount ? formatMoney(item.amount) : ''}</td>
       <td>${escapeHtml(item.note || '')}</td>
     </tr>
   `).join('');
-  // ผู้อนุมัติ 3 ตำแหน่ง (ผู้จัดการทั่วไป/รองประธาน/ประธาน) เป็นชุดคงที่ประจำบริษัท ไม่ได้เลือกต่อเอกสารเหมือนฟอร์มอื่น
-  // เลย์เอาต์ลายเซ็นตามแบบฟอร์มกระดาษเดิม: เส้นลายเซ็น -> (ชื่อในวงเล็บ) -> ตำแหน่ง -> วันที่
-  // แถวบน 2 ช่อง (ผู้ตั้งเบิก/ผู้เบิกจ่ายเงิน) แถวกลาง 2 ช่อง (ผจก./รองประธาน) แถวล่างช่องเดียวกึ่งกลาง (ประธาน)
-  const sigName = name => name ? `(${escapeHtml(name)})` : '(...................................)';
+  const sigBox = (label, name) => `
+    <td class="rc-sig-cell">
+      <div class="rc-sig-head">${label}</div>
+      <div class="rc-sig-body">${name ? `<div class="rc-sig-name">(${escapeHtml(name)})</div>` : ''}</div>
+      <div class="rc-sig-date">Date......./........../..........</div>
+    </td>`;
   return `
     <div class="print-doc rc-cert-doc">
       ${companyLetterhead()}
-      <div class="rc-docno">เลขที่ ${escapeHtml(data.docno)}</div>
-      <h1>ใบรับรองแทนใบเสร็จรับเงิน</h1>
-      <hr class="print-divider" />
-      <div class="print-info">
-        <div class="print-info-row"><span class="print-label">ข้าพเจ้า:</span><span>${escapeHtml(data.requester)}</span></div>
-        <div class="print-info-row"><span class="print-label">ตำแหน่ง:</span><span>${escapeHtml(data.position || '-')}</span></div>
-        <div class="print-info-row"><span class="print-label">วันที่:</span><span>${formatDate(data.date)}</span></div>
-      </div>
-      <table class="expense-table">
-        <thead><tr><th style="width:12%">ว/ด/ป</th><th>รายละเอียดรายจ่าย</th><th style="width:14%">เลขที่บิล</th><th style="width:16%;text-align:right">จำนวนเงิน</th><th style="width:18%">หมายเหตุ</th></tr></thead>
+      <div class="rc-title">บันทึกภายใน</div>
+      <div class="rc-meta"><span>${escapeHtml(data.docno)}</span><span>วันที่ ${formatDate(data.date)}</span></div>
+      <div class="rc-subject"><span class="k">เรื่อง</span><span>: ขอรับรองแทนใบเสร็จรับเงิน</span></div>
+      <div class="rc-subject"><span class="k">เรียน</span><span>: ผู้จัดการทั่วไป / กรรมการผู้จัดการ</span></div>
+      <div class="rc-from">ข้าพเจ้า ${escapeHtml(data.requester || '')} ตำแหน่ง ${escapeHtml(data.position || '-')}${data.dept ? ' แผนก ' + escapeHtml(data.dept) : ''}</div>
+      <table class="rc-table">
+        <thead><tr><th style="width:13%">ว/ด/ป</th><th>รายละเอียดรายจ่าย</th><th style="width:14%">เลขที่บิล</th><th style="width:16%">จำนวนเงิน</th><th style="width:20%">หมายเหตุ</th></tr></thead>
         <tbody>${rows}</tbody>
-        <tfoot><tr><td colspan="3" style="text-align:right;font-weight:700;">รวมเป็นเงิน</td><td style="text-align:right;font-weight:700;">${formatMoney(data.total)}</td><td></td></tr></tfoot>
+        <tfoot><tr><td colspan="3" class="r"><b>รวมเป็นเงิน</b></td><td class="r"><b>${formatMoney(data.total)}</b></td><td></td></tr></tfoot>
       </table>
-      <p class="print-body-text" style="text-indent:0;">รับรองว่า รายจ่ายข้างต้นนี้ ไม่อาจเรียกเก็บใบเสร็จจากผู้รับเงินได้ และข้าพเจ้าได้จ่ายไปในงานของบริษัท จริง</p>
-      <div class="print-sigs print-sigs-2">
-        <div class="print-sig"><div class="print-sig-line"></div><div class="print-sig-name">${sigName(data.requester)}</div><div class="print-sig-label">ผู้ตั้งเบิก</div><div class="print-sig-position">แผนก ${escapeHtml(data.dept || '')}...............</div></div>
-        <div class="print-sig"><div class="print-sig-line"></div><div class="print-sig-name">${sigName(data.payer)}</div><div class="print-sig-label">ผู้เบิกจ่ายเงิน</div><div class="print-sig-date">(........./......../........)</div></div>
-      </div>
-      <div class="print-sigs print-sigs-2">
-        <div class="print-sig"><div class="print-sig-line"></div><div class="print-sig-name">${sigName(data.gm)}</div><div class="print-sig-label">ผู้จัดการทั่วไป</div><div class="print-sig-date">(........./......../........)</div></div>
-        <div class="print-sig"><div class="print-sig-line"></div><div class="print-sig-name">${sigName(data.vp)}</div><div class="print-sig-label">รองประธาน<br>ผู้อนุมัติ</div><div class="print-sig-date">(........./......../........)</div></div>
-      </div>
-      <div class="print-sigs print-sigs-2" style="grid-template-columns:1fr;max-width:30%;">
-        <div class="print-sig"><div class="print-sig-line"></div><div class="print-sig-name">${sigName(data.director)}</div><div class="print-sig-label">ประธาน<br>ผู้อนุมัติ</div><div class="print-sig-date">(........./......../........)</div></div>
-      </div>
+      <div class="rc-closing">รับรองว่า รายจ่ายข้างต้นนี้ ไม่อาจเรียกเก็บใบเสร็จจากผู้รับเงินได้ และข้าพเจ้าได้จ่ายไปในงานของบริษัท จริง<br>จึงเรียนมาเพื่อพิจารณาอนุมัติ</div>
+      <table class="rc-sig-table"><tr>
+        ${sigBox('ผู้ตั้งเบิก', data.requester)}
+        ${sigBox('ผู้เบิกจ่ายเงิน', data.payer)}
+        ${sigBox('ผู้จัดการทั่วไป', data.gm)}
+        ${sigBox('รองประธาน', data.vp)}
+        ${sigBox('ประธาน', data.director)}
+      </tr></table>
     </div>
   `;
 }
@@ -1230,7 +1218,7 @@ function doPrint() {
 }
 
 function printDocument() {
-  const memo = document.querySelector('#modalBody .ap-memo-doc, #modalBody .poa-doc, #modalBody .pc-voucher-doc');
+  const memo = document.querySelector('#modalBody .ap-memo-doc, #modalBody .poa-doc, #modalBody .pc-voucher-doc, #modalBody .rc-cert-doc');
   if (memo) { printOnePage(document.getElementById('modalBody')); return; }
   window.print();
 }
