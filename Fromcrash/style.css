@@ -1054,6 +1054,11 @@ body {
 .print-doc.rc-cert-doc .rc-table td.r { text-align: right; }
 .print-doc.rc-cert-doc .rc-closing { margin: 34px 0 8px 24px; line-height: 1.9; }
 .print-doc.rc-cert-doc .rc-sig-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+/* ลายเซ็นยืนพื้นอยู่ล่างสุดของหน้า A4 */
+.print-doc.rc-cert-doc { display: flex; flex-direction: column; min-height: 1030px; }
+.print-doc.rc-cert-doc > * { flex-shrink: 0; }
+.print-doc.rc-cert-doc .rc-sig-table { margin-top: auto; }
+.print-doc.rc-cert-doc .rc-closing { margin-bottom: 40px; }
 .print-doc.rc-cert-doc .rc-sig-cell { border: 1px solid #000; padding: 0; text-align: center; vertical-align: top; }
 .print-doc.rc-cert-doc .rc-sig-head { font-weight: 700; font-size: 13px; padding: 3px 2px; border-bottom: 1px solid #000; }
 .print-doc.rc-cert-doc .rc-sig-body { height: 84px; position: relative; }
