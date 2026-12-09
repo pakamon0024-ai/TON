@@ -15,7 +15,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261209a" />
+  <link rel="stylesheet" href="style.css?v=20261209b" />
   <script>
     // ตั้งค่า theme ก่อนวาดหน้าจอ เพื่อไม่ให้กระพริบธีมเดิมก่อนสลับ
     (function () {
@@ -694,6 +694,13 @@
 
             <div class="form-row-3">
               <div class="form-group">
+                <label>รอบเดือน (ข้อความปิดท้าย)</label>
+                <input type="text" id="rc-cycle" placeholder="เช่น ตุลาคม 2569" />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
                 <label>ข้าพเจ้า (ผู้ตั้งเบิก)</label>
                 <select id="rc-requester">
                   <option value="">-- เลือกผู้ตั้งเบิก --</option>
@@ -730,31 +737,24 @@
             <!-- Items Table -->
             <div class="items-section">
               <div class="items-header">
-                <h3>รายละเอียดรายจ่าย</h3>
+                <h3>รายชื่อและเวลา OT</h3>
                 <button class="btn-add-row" onclick="addReceiptCertRow()">+ เพิ่มรายการ</button>
               </div>
               <div class="table-wrap">
                 <table class="items-table">
                   <thead>
                     <tr>
-                      <th style="width:120px">ว/ด/ป</th>
-                      <th>รายละเอียดรายจ่าย</th>
-                      <th style="width:120px">เลขที่บิล</th>
-                      <th style="width:130px">จำนวนเงิน (บาท)</th>
+                      <th>ชื่อ - นามสกุล</th>
+                      <th style="width:110px">รายการ</th>
+                      <th style="width:100px">Budget</th>
+                      <th style="width:120px">ขออนุมัติเพิ่ม</th>
+                      <th style="width:110px">รวม OT</th>
                       <th>หมายเหตุ</th>
                       <th style="width:40px"></th>
                     </tr>
                   </thead>
                   <tbody id="receiptCertItemsBody">
                   </tbody>
-                  <tfoot>
-                    <tr class="total-row">
-                      <td colspan="3" style="text-align:right;font-weight:600;">รวมเป็นเงิน</td>
-                      <td id="rc-total" style="text-align:right;font-weight:700;color:var(--accent-primary)">฿0.00</td>
-                      <td></td>
-                      <td></td>
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             </div>
@@ -5846,7 +5846,7 @@
   <div id="appVersionTag" style="position:fixed;right:8px;bottom:4px;font-size:11px;color:#94a3b8;z-index:5;pointer-events:none;">v20261106e</div>
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-  <script src="app.js?v=20261209a"></script>
+  <script src="app.js?v=20261209d"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
   <script src="claims.js"></script>

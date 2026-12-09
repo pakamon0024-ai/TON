@@ -661,13 +661,11 @@ function cancelEditApproval() {
 function receiptCertRowHtml(row, index) {
   return `
     <tr id="rc-row-${row.id}">
-      <td><input type="date" id="rc-item-date-${row.id}" /></td>
-      <td><input type="text" placeholder="รายละเอียดรายจ่าย" id="rc-item-${row.id}" oninput="calcReceiptCertTotal()" /></td>
-      <td><input type="text" placeholder="เลขที่บิล" id="rc-billno-${row.id}" /></td>
-      <td>
-        <input type="number" min="0" step="0.01" placeholder="0.00"
-          id="rc-amount-${row.id}" oninput="calcReceiptCertTotal()" style="text-align:right" />
-      </td>
+      <td><input type="text" placeholder="ชื่อ - นามสกุล" id="rc-name-${row.id}" /></td>
+      <td><input type="text" placeholder="เช่น OT 1.5" id="rc-item-${row.id}" /></td>
+      <td><input type="text" placeholder="Budget" id="rc-budget-${row.id}" /></td>
+      <td><input type="text" placeholder="เช่น 14 ชม." id="rc-extra-${row.id}" /></td>
+      <td><input type="text" placeholder="เช่น 14 ชม." id="rc-totalot-${row.id}" /></td>
       <td><input type="text" placeholder="หมายเหตุ" id="rc-note-${row.id}" /></td>
       <td>
         <button class="btn-delete-row" onclick="removeReceiptCertRow(${row.id})" title="ลบรายการ">✕</button>
@@ -697,31 +695,29 @@ function renderReceiptCertRows() {
 }
 
 function calcReceiptCertTotal() {
-  let total = 0;
-  receiptCertRows.forEach(row => {
-    const v = parseFloat(document.getElementById(`rc-amount-${row.id}`)?.value || 0);
-    total += isNaN(v) ? 0 : v;
-  });
-  document.getElementById('rc-total').textContent = formatMoney(total);
-  return total;
+  // ฟอร์มนี้เป็นแบบบันทึกภายใน (ไม่มียอดเงิน) — คงฟังก์ชันไว้ให้จุดเรียกเดิมไม่พัง
+  return 0;
 }
 
 function getReceiptCertData() {
+  const gv = id => document.getElementById(id)?.value || '';
   const items = receiptCertRows.map((row, i) => ({
     no: i + 1,
-    date: document.getElementById(`rc-item-date-${row.id}`)?.value || '',
-    item: document.getElementById(`rc-item-${row.id}`)?.value || '',
-    billNo: document.getElementById(`rc-billno-${row.id}`)?.value || '',
-    amount: parseFloat(document.getElementById(`rc-amount-${row.id}`)?.value || 0) || 0,
-    note: document.getElementById(`rc-note-${row.id}`)?.value || '',
+    name: gv(`rc-name-${row.id}`),
+    item: gv(`rc-item-${row.id}`),
+    budget: gv(`rc-budget-${row.id}`),
+    extra: gv(`rc-extra-${row.id}`),
+    totalOt: gv(`rc-totalot-${row.id}`),
+    note: gv(`rc-note-${row.id}`),
   }));
-  const total = items.reduce((s, r) => s + r.amount, 0);
+  const total = 0;
   return {
     docno: document.getElementById('rc-docno').value,
     date: document.getElementById('rc-date').value,
     dept: document.getElementById('rc-dept').value,
     requester: document.getElementById('rc-requester').value,
     position: document.getElementById('rc-position').value,
+    cycle: document.getElementById('rc-cycle').value,
     payer: document.getElementById('rc-payer').value,
     gm: document.getElementById('rc-gm').value,
     vp: document.getElementById('rc-vp').value,
@@ -735,8 +731,8 @@ function saveReceiptCert() {
   if (!data.docno || !data.requester || data.items.length === 0) {
     showToast('กรุณากรอกข้อมูลให้ครบถ้วน', 'error'); return;
   }
-  if (data.items.some(i => !i.item)) {
-    showToast('กรุณากรอกรายละเอียดรายจ่ายให้ครบ', 'warning'); return;
+  if (data.items.some(i => !i.name)) {
+    showToast('กรุณากรอกชื่อ - นามสกุลให้ครบทุกแถว', 'warning'); return;
   }
   let savedRecord;
   if (editingReceiptCertId) {
@@ -777,7 +773,7 @@ function saveReceiptCert() {
     autoDocNo();
     if (typeof sendTelegramNotification === 'function') {
       sendTelegramNotification(
-        `🧾 <b>บันทึกใบรับรองแทนใบเสร็จใหม่</b>\nเลขที่: ${escapeHtml(record.docno)}\nผู้ตั้งเบิก: ${escapeHtml(record.requester || '-')}\nยอดรวม: ${formatMoney(record.total)}`
+        `🧾 <b>บันทึกใบรับรองแทนใบเสร็จใหม่</b>\nเลขที่: ${escapeHtml(record.docno)}\nผู้ตั้งเบิก: ${escapeHtml(record.requester || '-')}`
       );
     }
   }
@@ -795,6 +791,7 @@ function clearReceiptCert() {
   autoDocNo();
   document.getElementById('rc-dept').value = '';
   document.getElementById('rc-position').value = '';
+  document.getElementById('rc-cycle').value = '';
   showToast('ล้างข้อมูลแล้ว', 'warning');
 }
 
@@ -804,6 +801,7 @@ function loadReceiptCertForEdit(data, recordId) {
   document.getElementById('rc-date').value = data.date || '';
   document.getElementById('rc-dept').value = data.dept || '';
   document.getElementById('rc-position').value = data.position || '';
+  document.getElementById('rc-cycle').value = data.cycle || '';
   if (data.gm) document.getElementById('rc-gm').value = data.gm;
   if (data.vp) document.getElementById('rc-vp').value = data.vp;
   if (data.director) document.getElementById('rc-director').value = data.director;
@@ -814,10 +812,11 @@ function loadReceiptCertForEdit(data, recordId) {
   (data.items || []).forEach((item, i) => {
     const row = receiptCertRows[i];
     if (!row) return;
-    document.getElementById(`rc-item-date-${row.id}`).value = item.date || '';
+    document.getElementById(`rc-name-${row.id}`).value = item.name || '';
     document.getElementById(`rc-item-${row.id}`).value = item.item || '';
-    document.getElementById(`rc-billno-${row.id}`).value = item.billNo || '';
-    document.getElementById(`rc-amount-${row.id}`).value = item.amount || '';
+    document.getElementById(`rc-budget-${row.id}`).value = item.budget || '';
+    document.getElementById(`rc-extra-${row.id}`).value = item.extra || '';
+    document.getElementById(`rc-totalot-${row.id}`).value = item.totalOt || '';
     document.getElementById(`rc-note-${row.id}`).value = item.note || '';
   });
   calcReceiptCertTotal();
@@ -876,7 +875,7 @@ function renderDashboard() {
         <td style="font-family:monospace;font-size:0.82rem">${escapeHtml(r.docno)}</td>
         <td>${recordTypeBadge(r.type)}</td>
         <td>${escapeHtml(recordLabel(r))}</td>
-        <td style="font-weight:600;color:var(--accent-green)">${r.type === 'poa' ? '-' : formatMoney(r.total)}</td>
+        <td style="font-weight:600;color:var(--accent-green)">${(r.type === 'poa' || r.type === 'receiptcert') ? '-' : formatMoney(r.total)}</td>
         <td>${statusBadge(r.status)}</td>
         <td style="font-size:0.8rem;color:var(--text-muted)">${formatDate(r.date)}</td>
         <td><button class="action-btn action-view" onclick="editRecord(${r.id})">✏️ แก้ไข</button></td>
@@ -915,7 +914,7 @@ function renderHistory() {
         <td>${recordTypeBadge(r.type)}</td>
         <td>${escapeHtml(recordLabel(r))}</td>
         <td>${escapeHtml(cats.join(', ') || '-')}</td>
-        <td style="font-weight:600;color:var(--accent-green)">${r.type === 'poa' ? '-' : formatMoney(r.total)}</td>
+        <td style="font-weight:600;color:var(--accent-green)">${(r.type === 'poa' || r.type === 'receiptcert') ? '-' : formatMoney(r.total)}</td>
         <td>
           <select class="status-select" onchange="changeStatus(${r.id}, this.value)" style="background:transparent;border:none;color:inherit;font-family:inherit;font-size:0.82rem;cursor:pointer">
             <option value="pending" ${r.status === 'pending' ? 'selected' : ''}>⏳ รอ</option>
@@ -1125,10 +1124,11 @@ function buildReceiptCertDoc(data) {
   // เลย์เอาต์แบบ "บันทึกภายใน": เลขที่ซ้าย/วันที่ขวา -> เรื่อง/เรียน -> ตารางขอบดำ -> ประโยคปิด -> ตารางลายเซ็นพร้อมช่อง Date
   const rows = (data.items || []).map(item => `
     <tr>
-      <td class="c">${item.date ? formatDate(item.date) : ''}</td>
-      <td>${escapeHtml(item.item)}</td>
-      <td class="c">${escapeHtml(item.billNo || '')}</td>
-      <td class="r">${item.amount ? formatMoney(item.amount) : ''}</td>
+      <td>${escapeHtml(item.name || '')}</td>
+      <td class="c">${escapeHtml(item.item || '')}</td>
+      <td class="c">${escapeHtml(item.budget || '')}</td>
+      <td class="c">${escapeHtml(item.extra || '')}</td>
+      <td class="c">${escapeHtml(item.totalOt || '')}</td>
       <td>${escapeHtml(item.note || '')}</td>
     </tr>
   `).join('');
@@ -1147,17 +1147,14 @@ function buildReceiptCertDoc(data) {
       <div class="rc-subject"><span class="k">เรียน</span><span>: ผู้จัดการทั่วไป / กรรมการผู้จัดการ</span></div>
       <div class="rc-from">ข้าพเจ้า ${escapeHtml(data.requester || '')} ตำแหน่ง ${escapeHtml(data.position || '-')}${data.dept ? ' แผนก ' + escapeHtml(data.dept) : ''}</div>
       <table class="rc-table">
-        <thead><tr><th style="width:13%">ว/ด/ป</th><th>รายละเอียดรายจ่าย</th><th style="width:14%">เลขที่บิล</th><th style="width:16%">จำนวนเงิน</th><th style="width:20%">หมายเหตุ</th></tr></thead>
+        <thead><tr><th>ชื่อ - นามสกุล</th><th style="width:10%">รายการ</th><th style="width:9%">Budget</th><th style="width:11%">ขออนุมัติเพิ่ม</th><th style="width:10%">รวม OT</th><th style="width:28%">หมายเหตุ</th></tr></thead>
         <tbody>${rows}</tbody>
-        <tfoot><tr><td colspan="3" class="r"><b>รวมเป็นเงิน</b></td><td class="r"><b>${formatMoney(data.total)}</b></td><td></td></tr></tfoot>
       </table>
-      <div class="rc-closing">รับรองว่า รายจ่ายข้างต้นนี้ ไม่อาจเรียกเก็บใบเสร็จจากผู้รับเงินได้ และข้าพเจ้าได้จ่ายไปในงานของบริษัท จริง<br>จึงเรียนมาเพื่อพิจารณาอนุมัติ</div>
+      <div class="rc-closing">จึงเรียนมาเพื่อพิจารณาอนุมัติให้พนักงานทำงานล่วงเวลา ที่กำหนดไว้ในรอบเดือน ${escapeHtml(data.cycle || '')}</div>
       <table class="rc-sig-table"><tr>
-        ${sigBox('ผู้ตั้งเบิก', data.requester)}
-        ${sigBox('ผู้เบิกจ่ายเงิน', data.payer)}
-        ${sigBox('ผู้จัดการทั่วไป', data.gm)}
-        ${sigBox('รองประธาน', data.vp)}
-        ${sigBox('ประธาน', data.director)}
+        ${sigBox('จัดทำโดย', data.requester)}
+        ${sigBox('ตรวจสอบโดย', data.payer)}
+        ${sigBox('อนุมัติโดย', data.gm)}
       </tr></table>
     </div>
   `;
@@ -1236,7 +1233,7 @@ function exportHistoryPDF() {
       <td>${recordTypeLabel(r.type)}</td>
       <td>${escapeHtml(recordLabel(r))}</td>
       <td>${escapeHtml(r.requester)}</td>
-      <td style="text-align:right">${r.type === 'poa' ? '-' : formatMoney(r.total)}</td>
+      <td style="text-align:right">${(r.type === 'poa' || r.type === 'receiptcert') ? '-' : formatMoney(r.total)}</td>
       <td>${r.status === 'approved' ? 'อนุมัติ' : r.status === 'rejected' ? 'ไม่อนุมัติ' : 'รออนุมัติ'}</td>
       <td>${formatDate(r.date)}</td>
     </tr>
