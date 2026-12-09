@@ -118,7 +118,7 @@ function showPage(page) {
     dashboard: 'ภาพรวมระบบ',
     'petty-cash': 'ฟอร์มเงินสดย่อย',
     approval: 'หนังสือขออนุมัติสำรองจ่าย',
-    'receipt-cert': 'ใบรับรองแทนใบเสร็จรับเงิน',
+    'receipt-cert': 'MEMO ขออนุมัติ',
     poa: 'หนังสือมอบอำนาจ',
     history: 'ประวัติรายการ',
     claims: 'เคลมประกันภัย',
@@ -724,6 +724,7 @@ function getReceiptCertData() {
     requester: document.getElementById('rc-requester').value,
     position: document.getElementById('rc-position').value,
     cycle: document.getElementById('rc-cycle').value,
+    subject: document.getElementById('rc-subject').value,
     payer: document.getElementById('rc-payer').value,
     gm: document.getElementById('rc-gm').value,
     vp: document.getElementById('rc-vp').value,
@@ -749,7 +750,7 @@ function saveReceiptCert() {
       };
       savedRecord = records[idx];
     }
-    showToast('✅ แก้ไขใบรับรองแทนใบเสร็จแล้ว!', 'success');
+    showToast('✅ แก้ไข MEMO ขออนุมัติแล้ว!', 'success');
     cancelEditReceiptCert();
   } else {
     const record = {
@@ -772,11 +773,11 @@ function saveReceiptCert() {
     };
     records.unshift(record);
     savedRecord = record;
-    showToast('✅ บันทึกใบรับรองแทนใบเสร็จแล้ว!', 'success');
+    showToast('✅ บันทึก MEMO ขออนุมัติแล้ว!', 'success');
     autoDocNo();
     if (typeof sendTelegramNotification === 'function') {
       sendTelegramNotification(
-        `🧾 <b>บันทึกใบรับรองแทนใบเสร็จใหม่</b>\nเลขที่: ${escapeHtml(record.docno)}\nผู้ตั้งเบิก: ${escapeHtml(record.requester || '-')}`
+        `🧾 <b>บันทึก MEMO ขออนุมัติใหม่</b>\nเลขที่: ${escapeHtml(record.docno)}\nผู้ตั้งเบิก: ${escapeHtml(record.requester || '-')}`
       );
     }
   }
@@ -793,6 +794,7 @@ function clearReceiptCert() {
   document.getElementById('rc-dept').value = '';
   document.getElementById('rc-position').value = '';
   document.getElementById('rc-cycle').value = '';
+  document.getElementById('rc-subject').value = '';
   showToast('ล้างข้อมูลแล้ว', 'warning');
 }
 
@@ -803,6 +805,7 @@ function loadReceiptCertForEdit(data, recordId) {
   document.getElementById('rc-dept').value = data.dept || '';
   document.getElementById('rc-position').value = data.position || '';
   document.getElementById('rc-cycle').value = data.cycle || '';
+  document.getElementById('rc-subject').value = data.subject !== undefined ? data.subject : 'ขอรับรองแทนใบเสร็จรับเงิน';
   if (data.gm) document.getElementById('rc-gm').value = data.gm;
   if (data.vp) document.getElementById('rc-vp').value = data.vp;
   if (data.director) document.getElementById('rc-director').value = data.director;
@@ -830,13 +833,13 @@ function cancelEditReceiptCert() {
 function recordTypeBadge(type) {
   if (type === 'poa') return '<span class="badge badge-blue">📜 มอบอำนาจ</span>';
   if (type === 'petty') return '<span class="badge badge-blue">💵 เงินสดย่อย</span>';
-  if (type === 'receiptcert') return '<span class="badge badge-green">🧾 ใบรับรองแทนใบเสร็จ</span>';
+  if (type === 'receiptcert') return '<span class="badge badge-green">🧾 MEMO ขออนุมัติ</span>';
   return '<span class="badge badge-purple">📝 สำรองจ่าย</span>';
 }
 function recordTypeLabel(type) {
   if (type === 'poa') return 'หนังสือมอบอำนาจ';
   if (type === 'petty') return 'เงินสดย่อย';
-  if (type === 'receiptcert') return 'ใบรับรองแทนใบเสร็จ';
+  if (type === 'receiptcert') return 'MEMO ขออนุมัติ';
   return 'สำรองจ่าย';
 }
 function recordLabel(r) {
@@ -1012,11 +1015,11 @@ function printReceiptCert() {
 
 function showReceiptCertPrint(data) {
   const html = buildReceiptCertDoc(data);
-  document.getElementById('modalTitle').textContent = `ใบรับรองแทนใบเสร็จรับเงิน - ${data.docno}`;
+  document.getElementById('modalTitle').textContent = `MEMO ขออนุมัติ - ${data.docno}`;
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('printModal').classList.add('show');
   currentPrintFn = () => {
-    savePdfOnePage(document.getElementById('modalBody'), `ใบรับรองแทนใบเสร็จ_${data.docno}.pdf`);
+    savePdfOnePage(document.getElementById('modalBody'), `MEMO ขออนุมัติ_${data.docno}.pdf`);
   };
 }
 
@@ -1131,7 +1134,7 @@ function buildReceiptCertDoc(data) {
       ${companyLetterhead()}
       <div class="rc-title">บันทึกภายใน</div>
       <div class="rc-meta"><span>${escapeHtml(data.docno)}</span><span>วันที่ ${formatDate(data.date)}</span></div>
-      <div class="rc-subject"><span class="k">เรื่อง</span><span>: ขอรับรองแทนใบเสร็จรับเงิน</span></div>
+      <div class="rc-subject"><span class="k">เรื่อง</span><span>: ${escapeHtml(data.subject !== undefined ? data.subject : 'ขอรับรองแทนใบเสร็จรับเงิน')}</span></div>
       <div class="rc-subject"><span class="k">เรียน</span><span>: ผู้จัดการทั่วไป / กรรมการผู้จัดการ</span></div>
       ${content}
       <div class="rc-closing">จึงเรียนมาเพื่อพิจารณาอนุมัติให้พนักงานทำงานล่วงเวลา ที่กำหนดไว้ในรอบเดือน ${escapeHtml(data.cycle || '')}</div>

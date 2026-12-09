@@ -103,7 +103,7 @@
         </a>
         <a href="#" class="nav-item" data-page="receipt-cert" onclick="showPage('receipt-cert')">
           <span class="nav-icon">🧾</span>
-          <span>ใบรับรองแทนใบเสร็จ</span>
+          <span>MEMO ขออนุมัติ</span>
         </a>
         <a href="#" class="nav-item" data-page="poa" onclick="showPage('poa')">
           <span class="nav-icon">📜</span>
@@ -665,7 +665,7 @@
           <div class="form-header">
             <div class="form-header-icon">🧾</div>
             <div>
-              <h2>ใบรับรองแทนใบเสร็จรับเงิน</h2>
+              <h2>MEMO ขออนุมัติ</h2>
               <p>ใช้เมื่อไม่สามารถเรียกเก็บใบเสร็จรับเงินจากผู้รับเงินได้</p>
             </div>
             <button class="btn-print" onclick="printReceiptCert()">🖨️ Export PDF</button>
@@ -693,6 +693,10 @@
             </div>
 
             <div class="form-row-3">
+              <div class="form-group">
+                <label>เรื่อง</label>
+                <input type="text" id="rc-subject" placeholder="เช่น ขออนุมัติทำงานล่วงเวลา" />
+              </div>
               <div class="form-group">
                 <label>รอบเดือน (ข้อความปิดท้าย)</label>
                 <input type="text" id="rc-cycle" placeholder="เช่น ตุลาคม 2569" />
@@ -783,7 +787,7 @@
                 <option value="all">ทั้งหมด</option>
                 <option value="petty">เงินสดย่อย</option>
                 <option value="approval">สำรองจ่าย</option>
-                <option value="receiptcert">ใบรับรองแทนใบเสร็จ</option>
+                <option value="receiptcert">MEMO ขออนุมัติ</option>
                 <option value="poa">หนังสือมอบอำนาจ</option>
               </select>
             </div>
@@ -5844,7 +5848,7 @@
   <div id="appVersionTag" style="position:fixed;right:8px;bottom:4px;font-size:11px;color:#94a3b8;z-index:5;pointer-events:none;">v20261106e</div>
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-  <script src="app.js?v=20261209e"></script>
+  <script src="app.js?v=20261209g"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
   <script src="claims.js"></script>
