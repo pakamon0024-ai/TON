@@ -15,7 +15,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261209b" />
+  <link rel="stylesheet" href="style.css?v=20261209c" />
   <script>
     // ตั้งค่า theme ก่อนวาดหน้าจอ เพื่อไม่ให้กระพริบธีมเดิมก่อนสลับ
     (function () {
@@ -734,28 +734,26 @@
               </div>
             </div>
 
-            <!-- Items Table -->
+            <!-- เนื้อหา: ตาราง หรือ ข้อความล้วน -->
             <div class="items-section">
               <div class="items-header">
-                <h3>รายชื่อและเวลา OT</h3>
-                <button class="btn-add-row" onclick="addReceiptCertRow()">+ เพิ่มรายการ</button>
+                <h3>เนื้อหาในเอกสาร</h3>
+                <div class="rc-mode-switch">
+                  <label><input type="radio" name="rc-mode" id="rc-mode-table" onchange="rcSetMode('table')" checked /> ตาราง</label>
+                  <label><input type="radio" name="rc-mode" id="rc-mode-text" onchange="rcSetMode('text')" /> ข้อความล้วน</label>
+                </div>
               </div>
-              <div class="table-wrap">
-                <table class="items-table">
-                  <thead>
-                    <tr>
-                      <th>ชื่อ - นามสกุล</th>
-                      <th style="width:110px">รายการ</th>
-                      <th style="width:100px">Budget</th>
-                      <th style="width:120px">ขออนุมัติเพิ่ม</th>
-                      <th style="width:110px">รวม OT</th>
-                      <th>หมายเหตุ</th>
-                      <th style="width:40px"></th>
-                    </tr>
-                  </thead>
-                  <tbody id="receiptCertItemsBody">
-                  </tbody>
-                </table>
+              <div id="rc-table-wrap">
+                <div class="rc-builder-tools">
+                  <button type="button" class="btn-add-row" onclick="rcAddRow()">+ เพิ่มแถว</button>
+                  <button type="button" class="btn-add-row" onclick="rcAddCol()">+ เพิ่มคอลัมน์</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="items-table rc-builder" id="rc-table-host"></table>
+                </div>
+              </div>
+              <div id="rc-text-wrap" style="display:none;">
+                <textarea id="rc-text" rows="8" placeholder="พิมพ์ข้อความที่ต้องการให้แสดงในเอกสาร (ขึ้นบรรทัดใหม่ได้)"></textarea>
               </div>
             </div>
 
@@ -5846,7 +5844,7 @@
   <div id="appVersionTag" style="position:fixed;right:8px;bottom:4px;font-size:11px;color:#94a3b8;z-index:5;pointer-events:none;">v20261106e</div>
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-  <script src="app.js?v=20261209d"></script>
+  <script src="app.js?v=20261209e"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
   <script src="claims.js"></script>

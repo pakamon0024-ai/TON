@@ -2,7 +2,11 @@
 let records = JSON.parse(localStorage.getItem('finflow_records') || '[]');
 let pettyRows = [];
 let approvalRows = [];
-let receiptCertRows = [];
+// เนื้อหาใบรับรอง: โหมดตาราง (ตั้งหัวคอลัมน์/เพิ่ม-ลบแถวและคอลัมน์ได้เอง) หรือโหมดข้อความล้วน
+const RC_DEFAULT_COLS = ['ชื่อ - นามสกุล', 'รายการ', 'Budget', 'ขออนุมัติเพิ่ม', 'รวม OT', 'หมายเหตุ'];
+let rcMode = 'table';
+let rcCols = RC_DEFAULT_COLS.slice();
+let rcRows = [];
 let currentPrintFn = null;
 // requesters ถูกย้ายไปจัดการใน masterdata.js แล้ว (mdRequesters)
 let editingPettyId = null;
@@ -16,7 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderHistory();
   addPettyRow();
   addApprovalRow();
-  addReceiptCertRow();
+  rcResetContent();
   updateCurrentDate();
   autoDocNo();
   syncRequesterDropdowns();
@@ -349,7 +353,7 @@ function getPettyData() {
 function savePettyCash() {
   const data = getPettyData();
   if (!data.docno || !data.requester || data.items.length === 0) {
-    showToast('กรุณากรอกข้อมูลให้ครบถ้วน', 'error'); return;
+    showToast('กรุณากรอกเลขที่เอกสาร ผู้ตั้งเบิก และเนื้อหา (ตารางหรือข้อความ) ให้ครบ', 'error'); return;
   }
   if (data.items.some(i => !i.item)) {
     showToast('กรุณากรอกรายการค่าใช้จ่ายให้ครบ', 'warning'); return;
@@ -658,60 +662,62 @@ function cancelEditApproval() {
 // ===== ใบรับรองแทนใบเสร็จรับเงิน (Receipt Certificate) =====
 // ใช้เมื่อจ่ายเงินไปแล้วแต่เรียกเก็บใบเสร็จจากผู้รับเงินไม่ได้ — แต่ละแถวมีวันที่ของตัวเอง
 // เพราะรายจ่ายในใบเดียวกันอาจเกิดคนละวันได้ (ต่างจากเงินสดย่อย/สำรองจ่ายที่ใช้วันที่เอกสารเดียว)
-function receiptCertRowHtml(row, index) {
-  return `
-    <tr id="rc-row-${row.id}">
-      <td><input type="text" placeholder="ชื่อ - นามสกุล" id="rc-name-${row.id}" /></td>
-      <td><input type="text" placeholder="เช่น OT 1.5" id="rc-item-${row.id}" /></td>
-      <td><input type="text" placeholder="Budget" id="rc-budget-${row.id}" /></td>
-      <td><input type="text" placeholder="เช่น 14 ชม." id="rc-extra-${row.id}" /></td>
-      <td><input type="text" placeholder="เช่น 14 ชม." id="rc-totalot-${row.id}" /></td>
-      <td><input type="text" placeholder="หมายเหตุ" id="rc-note-${row.id}" /></td>
-      <td>
-        <button class="btn-delete-row" onclick="removeReceiptCertRow(${row.id})" title="ลบรายการ">✕</button>
-      </td>
-    </tr>
-  `;
+function rcBlankRow() { return rcCols.map(() => ''); }
+function rcResetContent() {
+  rcMode = 'table'; rcCols = RC_DEFAULT_COLS.slice(); rcRows = [rcBlankRow()];
+  const t = document.getElementById('rc-text'); if (t) t.value = '';
+  rcRender();
 }
-
-function addReceiptCertRow() {
-  const idx = receiptCertRows.length;
-  const row = { id: Date.now() + idx + 2000 };
-  receiptCertRows.push(row);
-  document.getElementById('receiptCertItemsBody').insertAdjacentHTML('beforeend', receiptCertRowHtml(row, receiptCertRows.length));
-  calcReceiptCertTotal();
+// แปลงข้อมูลที่บันทึกไว้ (รวมใบรุ่นเก่า) ให้เป็นโครงเดียวกัน { mode, text, cols, rows }
+function rcNormalize(data) {
+  data = data || {};
+  if (data.mode === 'text') return { mode: 'text', text: data.text || '', cols: RC_DEFAULT_COLS.slice(), rows: [] };
+  if (data.mode === 'table' && Array.isArray(data.cols) && Array.isArray(data.rows)) {
+    return { mode: 'table', text: '', cols: data.cols.slice(), rows: data.rows.map(r => data.cols.map((_, i) => r[i] || '')) };
+  }
+  const items = data.items || [];
+  if (items.some(i => i.name !== undefined || i.budget !== undefined || i.extra !== undefined)) {
+    return { mode: 'table', text: '', cols: RC_DEFAULT_COLS.slice(), rows: items.map(i => [i.name || '', i.item || '', i.budget || '', i.extra || '', i.totalOt || '', i.note || '']) };
+  }
+  return { mode: 'table', text: '', cols: ['ว/ด/ป', 'รายละเอียดรายจ่าย', 'เลขที่บิล', 'จำนวนเงิน', 'หมายเหตุ'],
+    rows: items.map(i => [i.date ? formatDate(i.date) : '', i.item || '', i.billNo || '', i.amount ? formatMoney(i.amount) : '', i.note || '']) };
 }
-
-function removeReceiptCertRow(id) {
-  receiptCertRows = receiptCertRows.filter(r => r.id !== id);
-  document.getElementById(`rc-row-${id}`)?.remove();
-  calcReceiptCertTotal();
+function rcSetMode(m) { rcMode = m; rcRender(); }
+function rcSetCol(i, v) { rcCols[i] = v; }
+function rcSetCell(r, i, v) { rcRows[r][i] = v; }
+function rcAddCol() { rcCols.push('หัวข้อ'); rcRows.forEach(r => r.push('')); rcRender(); }
+function rcDelCol(i) {
+  if (rcCols.length <= 1) { showToast('ต้องมีอย่างน้อย 1 คอลัมน์', 'warning'); return; }
+  rcCols.splice(i, 1); rcRows.forEach(r => r.splice(i, 1)); rcRender();
 }
-
-function renderReceiptCertRows() {
-  const tbody = document.getElementById('receiptCertItemsBody');
-  tbody.innerHTML = receiptCertRows.map((row, i) => receiptCertRowHtml(row, i + 1)).join('');
-  calcReceiptCertTotal();
+function rcAddRow() { rcRows.push(rcBlankRow()); rcRender(); }
+function rcDelRow(r) {
+  if (rcRows.length <= 1) { showToast('ต้องมีอย่างน้อย 1 แถว', 'warning'); return; }
+  rcRows.splice(r, 1); rcRender();
 }
-
-function calcReceiptCertTotal() {
-  // ฟอร์มนี้เป็นแบบบันทึกภายใน (ไม่มียอดเงิน) — คงฟังก์ชันไว้ให้จุดเรียกเดิมไม่พัง
-  return 0;
+function rcRender() {
+  const isTable = rcMode === 'table';
+  document.getElementById('rc-mode-table').checked = isTable;
+  document.getElementById('rc-mode-text').checked = !isTable;
+  document.getElementById('rc-table-wrap').style.display = isTable ? '' : 'none';
+  document.getElementById('rc-text-wrap').style.display = isTable ? 'none' : '';
+  if (!isTable) return;
+  const head = rcCols.map((name, i) => `<th><div class="rc-colhead"><input type="text" value="${escapeHtml(name)}" oninput="rcSetCol(${i}, this.value)" title="แก้ชื่อหัวคอลัมน์" /><button type="button" class="btn-delete-row" onclick="rcDelCol(${i})" title="ลบคอลัมน์นี้">✕</button></div></th>`).join('');
+  const body = rcRows.map((row, r) => `<tr>${row.map((v, i) => `<td><input type="text" value="${escapeHtml(v)}" oninput="rcSetCell(${r}, ${i}, this.value)" /></td>`).join('')}<td><button type="button" class="btn-delete-row" onclick="rcDelRow(${r})" title="ลบแถวนี้">✕</button></td></tr>`).join('');
+  document.getElementById('rc-table-host').innerHTML = `<thead><tr>${head}<th style="width:40px"></th></tr></thead><tbody>${body}</tbody>`;
 }
 
 function getReceiptCertData() {
-  const gv = id => document.getElementById(id)?.value || '';
-  const items = receiptCertRows.map((row, i) => ({
-    no: i + 1,
-    name: gv(`rc-name-${row.id}`),
-    item: gv(`rc-item-${row.id}`),
-    budget: gv(`rc-budget-${row.id}`),
-    extra: gv(`rc-extra-${row.id}`),
-    totalOt: gv(`rc-totalot-${row.id}`),
-    note: gv(`rc-note-${row.id}`),
-  }));
+  const text = document.getElementById('rc-text')?.value || '';
+  const isTable = rcMode === 'table';
+  const rows = rcRows.map(r => r.slice());
+  // items ใช้แสดงในหน้าประวัติ/แดชบอร์ด (สรุปเนื้อหาเป็นบรรทัดเดียว)
+  const items = isTable
+    ? rows.filter(r => r.some(v => String(v).trim())).map(r => ({ item: r.filter(v => String(v).trim()).join(' / ') }))
+    : (text.trim() ? [{ item: text.trim().replace(/\s+/g, ' ').slice(0, 80) }] : []);
   const total = 0;
   return {
+    mode: rcMode, text, cols: rcCols.slice(), rows,
     docno: document.getElementById('rc-docno').value,
     date: document.getElementById('rc-date').value,
     dept: document.getElementById('rc-dept').value,
@@ -730,9 +736,6 @@ function saveReceiptCert() {
   const data = getReceiptCertData();
   if (!data.docno || !data.requester || data.items.length === 0) {
     showToast('กรุณากรอกข้อมูลให้ครบถ้วน', 'error'); return;
-  }
-  if (data.items.some(i => !i.name)) {
-    showToast('กรุณากรอกชื่อ - นามสกุลให้ครบทุกแถว', 'warning'); return;
   }
   let savedRecord;
   if (editingReceiptCertId) {
@@ -784,9 +787,7 @@ function saveReceiptCert() {
 }
 
 function clearReceiptCert() {
-  receiptCertRows = [];
-  renderReceiptCertRows();
-  addReceiptCertRow();
+  rcResetContent();
   setToday();
   autoDocNo();
   document.getElementById('rc-dept').value = '';
@@ -806,20 +807,10 @@ function loadReceiptCertForEdit(data, recordId) {
   if (data.vp) document.getElementById('rc-vp').value = data.vp;
   if (data.director) document.getElementById('rc-director').value = data.director;
 
-  receiptCertRows = (data.items || []).map((item, i) => ({ id: Date.now() + i + 2000 }));
-  if (receiptCertRows.length === 0) receiptCertRows = [{ id: Date.now() + 2000 }];
-  renderReceiptCertRows();
-  (data.items || []).forEach((item, i) => {
-    const row = receiptCertRows[i];
-    if (!row) return;
-    document.getElementById(`rc-name-${row.id}`).value = item.name || '';
-    document.getElementById(`rc-item-${row.id}`).value = item.item || '';
-    document.getElementById(`rc-budget-${row.id}`).value = item.budget || '';
-    document.getElementById(`rc-extra-${row.id}`).value = item.extra || '';
-    document.getElementById(`rc-totalot-${row.id}`).value = item.totalOt || '';
-    document.getElementById(`rc-note-${row.id}`).value = item.note || '';
-  });
-  calcReceiptCertTotal();
+  const n = rcNormalize(data);
+  rcMode = n.mode; rcCols = n.cols; rcRows = n.rows.length ? n.rows : [rcBlankRow()];
+  document.getElementById('rc-text').value = n.text;
+  rcRender();
 
   setSelectValueSafe('rc-requester', data.requester || '');
   setSelectValueSafe('rc-payer', data.payer || '');
@@ -1122,16 +1113,13 @@ function buildApprovalDoc(data) {
 
 function buildReceiptCertDoc(data) {
   // เลย์เอาต์แบบ "บันทึกภายใน": เลขที่ซ้าย/วันที่ขวา -> เรื่อง/เรียน -> ตารางขอบดำ -> ประโยคปิด -> ตารางลายเซ็นพร้อมช่อง Date
-  const rows = (data.items || []).map(item => `
-    <tr>
-      <td>${escapeHtml(item.name || '')}</td>
-      <td class="c">${escapeHtml(item.item || '')}</td>
-      <td class="c">${escapeHtml(item.budget || '')}</td>
-      <td class="c">${escapeHtml(item.extra || '')}</td>
-      <td class="c">${escapeHtml(item.totalOt || '')}</td>
-      <td>${escapeHtml(item.note || '')}</td>
-    </tr>
-  `).join('');
+  const n = rcNormalize(data);
+  const content = n.mode === 'text'
+    ? `<div class="rc-text">${escapeHtml(n.text)}</div>`
+    : `<table class="rc-table">
+        <thead><tr>${n.cols.map(cn => `<th>${escapeHtml(cn)}</th>`).join('')}</tr></thead>
+        <tbody>${n.rows.map(r => `<tr>${r.map(v => `<td>${escapeHtml(v)}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table>`;
   const sigBox = (label, name) => `
     <td class="rc-sig-cell">
       <div class="rc-sig-head">${label}</div>
@@ -1145,11 +1133,7 @@ function buildReceiptCertDoc(data) {
       <div class="rc-meta"><span>${escapeHtml(data.docno)}</span><span>วันที่ ${formatDate(data.date)}</span></div>
       <div class="rc-subject"><span class="k">เรื่อง</span><span>: ขอรับรองแทนใบเสร็จรับเงิน</span></div>
       <div class="rc-subject"><span class="k">เรียน</span><span>: ผู้จัดการทั่วไป / กรรมการผู้จัดการ</span></div>
-      <div class="rc-from">ข้าพเจ้า ${escapeHtml(data.requester || '')} ตำแหน่ง ${escapeHtml(data.position || '-')}${data.dept ? ' แผนก ' + escapeHtml(data.dept) : ''}</div>
-      <table class="rc-table">
-        <thead><tr><th>ชื่อ - นามสกุล</th><th style="width:10%">รายการ</th><th style="width:9%">Budget</th><th style="width:11%">ขออนุมัติเพิ่ม</th><th style="width:10%">รวม OT</th><th style="width:28%">หมายเหตุ</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
+      ${content}
       <div class="rc-closing">จึงเรียนมาเพื่อพิจารณาอนุมัติให้พนักงานทำงานล่วงเวลา ที่กำหนดไว้ในรอบเดือน ${escapeHtml(data.cycle || '')}</div>
       <table class="rc-sig-table"><tr>
         ${sigBox('จัดทำโดย', data.requester)}
