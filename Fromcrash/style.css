@@ -1062,7 +1062,13 @@ body {
 
 .rc-mode-switch { display: flex; gap: 16px; font-size: 0.9rem; }
 .rc-mode-switch label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.rc-builder-tools { display: flex; gap: 8px; margin-bottom: 8px; }
+.rc-builder-tools { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.rc-size-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; font-size: 0.9rem; }
+.rc-size-row label { display: flex; align-items: center; gap: 6px; }
+.rc-size-row input[type="number"] { width: 72px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-input); color: var(--text-primary); font-family: inherit; }
+.rc-builder td { border: 1px solid var(--border); }
+.rc-builder input { border: 1px solid var(--border); background: var(--bg-input); }
+.rc-builder th input { font-weight: 600; background: var(--bg-input); }
 .rc-builder th { min-width: 110px; }
 .rc-colhead { display: flex; align-items: center; gap: 4px; }
 .rc-colhead input { font-weight: 600; min-width: 0; }

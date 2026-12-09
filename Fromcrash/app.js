@@ -4,8 +4,8 @@ let pettyRows = [];
 let approvalRows = [];
 // เนื้อหาใบรับรอง: โหมดตาราง (ตั้งหัวคอลัมน์/เพิ่ม-ลบแถวและคอลัมน์ได้เอง) หรือโหมดข้อความล้วน
 const RC_DEFAULT_COLS = ['ชื่อ - นามสกุล', 'รายการ', 'Budget', 'ขออนุมัติเพิ่ม', 'รวม OT', 'หมายเหตุ'];
-let rcMode = 'table';
-let rcCols = RC_DEFAULT_COLS.slice();
+let rcMode = 'text';
+let rcCols = [];
 let rcRows = [];
 let currentPrintFn = null;
 // requesters ถูกย้ายไปจัดการใน masterdata.js แล้ว (mdRequesters)
@@ -665,7 +665,7 @@ function cancelEditApproval() {
 // เพราะรายจ่ายในใบเดียวกันอาจเกิดคนละวันได้ (ต่างจากเงินสดย่อย/สำรองจ่ายที่ใช้วันที่เอกสารเดียว)
 function rcBlankRow() { return rcCols.map(() => ''); }
 function rcResetContent() {
-  rcMode = 'table'; rcCols = RC_DEFAULT_COLS.slice(); rcRows = [rcBlankRow()];
+  rcMode = 'text'; rcCols = []; rcRows = [];
   const t = document.getElementById('rc-text'); if (t) t.value = '';
   rcRender();
 }
@@ -686,14 +686,24 @@ function rcNormalize(data) {
 function rcSetMode(m) { rcMode = m; rcRender(); }
 function rcSetCol(i, v) { rcCols[i] = v; }
 function rcSetCell(r, i, v) { rcRows[r][i] = v; }
-function rcAddCol() { rcCols.push('หัวข้อ'); rcRows.forEach(r => r.push('')); rcRender(); }
+// สร้าง/ปรับขนาดตารางตามจำนวนแถว × คอลัมน์ที่ระบุ (เนื้อหาเดิมที่ยังอยู่ในขนาดใหม่จะถูกเก็บไว้)
+function rcMakeTable() {
+  const clamp = (id, max) => Math.min(max, Math.max(1, parseInt(document.getElementById(id).value, 10) || 1));
+  const nr = clamp('rc-size-rows', 50), nc = clamp('rc-size-cols', 12);
+  const oldCols = rcCols, oldRows = rcRows;
+  rcCols = Array.from({ length: nc }, (_, i) => oldCols[i] || '');
+  rcRows = Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, i) => (oldRows[r] && oldRows[r][i]) || ''));
+  rcRender();
+}
+function rcClearTable() { rcCols = []; rcRows = []; rcRender(); }
+function rcAddCol() { if (!rcCols.length) { rcCols = ['']; rcRows = [['']]; } else { rcCols.push(''); rcRows.forEach(r => r.push('')); } rcRender(); }
 function rcDelCol(i) {
-  if (rcCols.length <= 1) { showToast('ต้องมีอย่างน้อย 1 คอลัมน์', 'warning'); return; }
+  if (rcCols.length <= 1) { rcClearTable(); return; }
   rcCols.splice(i, 1); rcRows.forEach(r => r.splice(i, 1)); rcRender();
 }
-function rcAddRow() { rcRows.push(rcBlankRow()); rcRender(); }
+function rcAddRow() { if (!rcCols.length) { rcAddCol(); return; } rcRows.push(rcBlankRow()); rcRender(); }
 function rcDelRow(r) {
-  if (rcRows.length <= 1) { showToast('ต้องมีอย่างน้อย 1 แถว', 'warning'); return; }
+  if (rcRows.length <= 1) { showToast('ต้องมีอย่างน้อย 1 แถว (ถ้าไม่ต้องการตาราง กด "ลบตาราง")', 'warning'); return; }
   rcRows.splice(r, 1); rcRender();
 }
 function rcRender() {
@@ -703,7 +713,15 @@ function rcRender() {
   document.getElementById('rc-table-wrap').style.display = isTable ? '' : 'none';
   document.getElementById('rc-text-wrap').style.display = isTable ? 'none' : '';
   if (!isTable) return;
-  const head = rcCols.map((name, i) => `<th><div class="rc-colhead"><input type="text" value="${escapeHtml(name)}" oninput="rcSetCol(${i}, this.value)" title="แก้ชื่อหัวคอลัมน์" /><button type="button" class="btn-delete-row" onclick="rcDelCol(${i})" title="ลบคอลัมน์นี้">✕</button></div></th>`).join('');
+  const has = rcCols.length > 0;
+  document.getElementById('rc-size-rows').value = has ? rcRows.length : (parseInt(document.getElementById('rc-size-rows').value, 10) || 3);
+  document.getElementById('rc-size-cols').value = has ? rcCols.length : (parseInt(document.getElementById('rc-size-cols').value, 10) || 3);
+  document.getElementById('rc-make-btn').textContent = has ? 'ปรับขนาดตาราง' : 'สร้างตาราง';
+  document.getElementById('rc-builder-extra').style.display = has ? '' : 'none';
+  const host = document.getElementById('rc-table-scroll');
+  host.style.display = has ? '' : 'none';
+  if (!has) { document.getElementById('rc-table-host').innerHTML = ''; return; }
+  const head = rcCols.map((name, i) => `<th><div class="rc-colhead"><input type="text" value="${escapeHtml(name)}" placeholder="หัวคอลัมน์ ${i + 1}" oninput="rcSetCol(${i}, this.value)" /><button type="button" class="btn-delete-row" onclick="rcDelCol(${i})" title="ลบคอลัมน์นี้">✕</button></div></th>`).join('');
   const body = rcRows.map((row, r) => `<tr>${row.map((v, i) => `<td><input type="text" value="${escapeHtml(v)}" oninput="rcSetCell(${r}, ${i}, this.value)" /></td>`).join('')}<td><button type="button" class="btn-delete-row" onclick="rcDelRow(${r})" title="ลบแถวนี้">✕</button></td></tr>`).join('');
   document.getElementById('rc-table-host').innerHTML = `<thead><tr>${head}<th style="width:40px"></th></tr></thead><tbody>${body}</tbody>`;
 }
@@ -712,6 +730,7 @@ function getReceiptCertData() {
   const text = document.getElementById('rc-text')?.value || '';
   const isTable = rcMode === 'table';
   const rows = rcRows.map(r => r.slice());
+  // (ถ้าเลือกโหมดตารางแต่ยังไม่ได้สร้างตาราง จะไม่มีเนื้อหา — ตอนบันทึกจะแจ้งเตือน)
   // items ใช้แสดงในหน้าประวัติ/แดชบอร์ด (สรุปเนื้อหาเป็นบรรทัดเดียว)
   const items = isTable
     ? rows.filter(r => r.some(v => String(v).trim())).map(r => ({ item: r.filter(v => String(v).trim()).join(' / ') }))
@@ -1108,12 +1127,13 @@ function buildApprovalDoc(data) {
 function buildReceiptCertDoc(data) {
   // เลย์เอาต์แบบ "บันทึกภายใน": เลขที่ซ้าย/วันที่ขวา -> เรื่อง/เรียน -> ตารางขอบดำ -> ประโยคปิด -> ตารางลายเซ็นพร้อมช่อง Date
   const n = rcNormalize(data);
+  const hasHead = n.cols.some(cn => String(cn).trim());
   const content = n.mode === 'text'
     ? `<div class="rc-text">${escapeHtml(n.text)}</div>`
-    : `<table class="rc-table">
-        <thead><tr>${n.cols.map(cn => `<th>${escapeHtml(cn)}</th>`).join('')}</tr></thead>
+    : (n.cols.length === 0 ? '' : `<table class="rc-table">
+        ${hasHead ? `<thead><tr>${n.cols.map(cn => `<th>${escapeHtml(cn)}</th>`).join('')}</tr></thead>` : ''}
         <tbody>${n.rows.map(r => `<tr>${r.map(v => `<td>${escapeHtml(v)}</td>`).join('')}</tr>`).join('')}</tbody>
-      </table>`;
+      </table>`);
   const sigBox = (label, name) => `
     <td class="rc-sig-cell">
       <div class="rc-sig-head">${label}</div>

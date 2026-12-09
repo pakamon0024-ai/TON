@@ -15,7 +15,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261209c" />
+  <link rel="stylesheet" href="style.css?v=20261209d" />
   <script>
     // ตั้งค่า theme ก่อนวาดหน้าจอ เพื่อไม่ให้กระพริบธีมเดิมก่อนสลับ
     (function () {
@@ -730,20 +730,27 @@
               <div class="items-header">
                 <h3>เนื้อหาในเอกสาร</h3>
                 <div class="rc-mode-switch">
-                  <label><input type="radio" name="rc-mode" id="rc-mode-table" onchange="rcSetMode('table')" checked /> ตาราง</label>
-                  <label><input type="radio" name="rc-mode" id="rc-mode-text" onchange="rcSetMode('text')" /> ข้อความล้วน</label>
+                  <label><input type="radio" name="rc-mode" id="rc-mode-table" onchange="rcSetMode('table')" /> ตาราง</label>
+                  <label><input type="radio" name="rc-mode" id="rc-mode-text" onchange="rcSetMode('text')" checked /> ข้อความล้วน</label>
                 </div>
               </div>
-              <div id="rc-table-wrap">
-                <div class="rc-builder-tools">
+              <div id="rc-table-wrap" style="display:none;">
+                <div class="rc-size-row">
+                  <label>จำนวนแถว <input type="number" id="rc-size-rows" min="1" max="50" value="3" /></label>
+                  <span>×</span>
+                  <label>จำนวนคอลัมน์ <input type="number" id="rc-size-cols" min="1" max="12" value="3" /></label>
+                  <button type="button" class="btn-add-row" id="rc-make-btn" onclick="rcMakeTable()">สร้างตาราง</button>
+                </div>
+                <div id="rc-builder-extra" class="rc-builder-tools" style="display:none;">
                   <button type="button" class="btn-add-row" onclick="rcAddRow()">+ เพิ่มแถว</button>
                   <button type="button" class="btn-add-row" onclick="rcAddCol()">+ เพิ่มคอลัมน์</button>
+                  <button type="button" class="btn-secondary" onclick="rcClearTable()">🗑️ ลบตาราง</button>
                 </div>
-                <div class="table-wrap">
+                <div class="table-wrap" id="rc-table-scroll" style="display:none;">
                   <table class="items-table rc-builder" id="rc-table-host"></table>
                 </div>
               </div>
-              <div id="rc-text-wrap" style="display:none;">
+              <div id="rc-text-wrap">
                 <textarea id="rc-text" rows="8" placeholder="พิมพ์ข้อความที่ต้องการให้แสดงในเอกสาร (ขึ้นบรรทัดใหม่ได้)"></textarea>
               </div>
             </div>
@@ -5835,7 +5842,7 @@
   <div id="appVersionTag" style="position:fixed;right:8px;bottom:4px;font-size:11px;color:#94a3b8;z-index:5;pointer-events:none;">v20261106e</div>
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-  <script src="app.js?v=20261209h"></script>
+  <script src="app.js?v=20261209i"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
   <script src="claims.js"></script>
