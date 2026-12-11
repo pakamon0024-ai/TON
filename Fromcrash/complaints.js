@@ -230,7 +230,12 @@ function cpFilteredList() {
     if (yard && i.yard !== yard) return false;
     if (search && !(`${i.subject} ${i.detail} ${i.plate} ${i.driverName} ${i.businessUnit} ${i.resolution} ${i.supervisor}`.toLowerCase().includes(search))) return false;
     return true;
-  });
+  }).sort(cpByDateDesc);
+}
+
+// เรียงวันที่ใหม่สุดก่อน (date เป็น YYYY-MM-DD) — วันเดียวกันให้เลขที่มากกว่าอยู่บน
+function cpByDateDesc(a, b) {
+  return String(b.date || '').localeCompare(String(a.date || '')) || (b.runningNo || 0) - (a.runningNo || 0);
 }
 
 function cpClearListFilters() {
@@ -274,7 +279,7 @@ function cpRenderList() {
 // ===== Excel Export =====
 function cpExportExcel() {
   if (!complaints.length) { showToast('ไม่มีข้อมูลให้ Export', 'warning'); return; }
-  const rows = [CP_XLSX_HEADERS, ...complaints.map(i => [
+  const rows = [CP_XLSX_HEADERS, ...complaints.slice().sort(cpByDateDesc).map(i => [
     i.runningNo, formatDMY(i.date), i.subject||'', i.detail||'', i.plate||'', i.driverName||'',
     i.businessUnit||'', i.yard||'', i.resolution||'', i.supervisor||''
   ])];
