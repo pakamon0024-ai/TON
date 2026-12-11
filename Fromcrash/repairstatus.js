@@ -454,6 +454,75 @@ function rsRenderList() {
   }).join('');
 }
 
+// ===== บันทึกภาพรายงาน (ตามตัวกรองที่เลือก) — ตัดเป็นภาพละ 25 รายการ =====
+function rsReportRowHtml(r) {
+  const idx = rsProgressIdx(r);
+  const stepDate = idx >= 0 ? rsStepDate(r, RS_STEPS[r.type][idx].key) : '';
+  const days = rsDaysToFinish(r);
+  return `<tr>
+    <td>${r.runningNo}</td>
+    <td>${formatDate(r.reportDate)}</td>
+    <td>${escapeHtml(r.type)}</td>
+    <td class="dtk-left">${escapeHtml(r.asset || '')}</td>
+    <td>${escapeHtml(r.plate || '-')}</td>
+    <td class="dtk-left">${escapeHtml(r.employee || '-')}</td>
+    <td class="dtk-left">${escapeHtml(r.customer || '-')}</td>
+    <td>${escapeHtml(r.yard || '-')}</td>
+    <td class="${rsIsDone(r) ? 'rs-rpt-done' : 'rs-rpt-open'}">${escapeHtml(rsStatusLabel(r))}</td>
+    <td>${stepDate ? formatDate(stepDate) : '-'}</td>
+    <td>${days !== null ? days : '-'}</td>
+    <td class="dtk-note">${escapeHtml(r.detail || '-')}</td>
+  </tr>`;
+}
+
+async function rsSaveReportImage() {
+  const rpt = document.getElementById('rs-report-container');
+  const tbody = document.getElementById('rs-report-body');
+  if (!rpt || !tbody) return;
+  const list = rsFiltered();
+  if (list.length === 0) { showToast('ไม่มีข้อมูลให้บันทึกภาพ', 'warning'); return; }
+  if (list.length > 300) { showToast(`มีข้อมูลตรงตัวกรอง ${list.length} รายการ เยอะเกินจะทำภาพ — กรุณากรองให้แคบลงก่อน`, 'warning'); return; }
+
+  const now = new Date();
+  const PAGE = 25;
+  const pages = Math.ceil(list.length / PAGE);
+  const status = document.getElementById('rs-f-status')?.value || '';
+  const baseTitle = 'สถานะการซ่อมทรัพย์สิน' + (status === 'open' ? ' — ยังไม่เสร็จ' : status === 'done' ? ' — ซ่อมเสร็จแล้ว' : '');
+  const savedScroll = window.scrollY;
+  let ok = true;
+
+  for (let p = 0; p < pages; p++) {
+    document.getElementById('rs-rpt-title').textContent = pages > 1 ? `${baseTitle} (ภาพที่ ${p + 1}/${pages})` : baseTitle;
+    document.getElementById('rs-rpt-date-text').textContent = 'จัดทำ: ' + now.toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+    document.getElementById('rs-rpt-total-count').textContent = list.length;
+    tbody.innerHTML = list.slice(p * PAGE, (p + 1) * PAGE).map(rsReportRowHtml).join('');
+
+    rpt.style.height = 'auto';
+    rpt.style.left = '0';
+    await new Promise(r => setTimeout(r, 60));
+    const captureH = rpt.offsetHeight;
+    rpt.style.height = captureH + 'px';
+    window.scrollTo(0, 0);
+    await new Promise(r => setTimeout(r, 120));
+
+    try {
+      const canvas = await html2canvas(rpt, { width: rpt.offsetWidth, height: captureH, scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0 });
+      const link = document.createElement('a');
+      link.download = 'สถานะการซ่อมทรัพย์สิน_' + now.toISOString().slice(0, 10) + (pages > 1 ? `_${p + 1}-${pages}` : '') + '.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    } catch (e) {
+      ok = false;
+      showToast('สร้างภาพรายงานไม่ได้: ' + e.message, 'error');
+      break;
+    }
+    if (p < pages - 1) await new Promise(r => setTimeout(r, 400));
+  }
+  if (ok) showToast(pages > 1 ? `บันทึกภาพรายงานเรียบร้อย ${pages} ภาพ` : 'บันทึกภาพรายงานเรียบร้อย', 'success');
+  window.scrollTo(0, savedScroll);
+  rpt.style.left = '-3000px';
+}
+
 // ===== Excel Export =====
 function rsExportExcel() {
   if (!repairRecords.length) { showToast('ไม่มีข้อมูลให้ Export', 'warning'); return; }
