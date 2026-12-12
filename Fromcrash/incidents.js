@@ -184,7 +184,7 @@ function incSaveCase() {
     employeeStartDate: emp?.startDate || '',
     plate,
     owner: veh?.owner || '',
-    businessUnit: document.getElementById('inc-bu').value || veh?.businessUnit || '',
+    businessUnit: incNormalizeBU(document.getElementById('inc-bu').value || veh?.businessUnit),
     yard: document.getElementById('inc-yard-auto').value || veh?.yard || '',
     insuranceCompany: document.getElementById('inc-insurance-auto').value || veh?.insuranceCompany || '',
     location: document.getElementById('inc-location').value.trim(),
@@ -397,6 +397,11 @@ function incRenderList() {
 }
 
 // ===== Dashboard =====
+function incNormalizeBU(bu) {
+  const s = String(bu || '').trim(); // รวมชื่อที่สะกดต่างกัน (Trailler -> Trailer) ใช้ทั้งนับกราฟ กรอง และบันทึก
+  return /^trail+er$/i.test(s) ? 'Trailer' : s;
+}
+
 function incFilteredForDashboard(ignoreMonth) {
   const month = ignoreMonth ? '' : document.getElementById('inc-f-month')?.value;
   const damageType = document.getElementById('inc-f-damagetype')?.value;
@@ -410,7 +415,7 @@ function incFilteredForDashboard(ignoreMonth) {
     if (damageType && i.damageType !== damageType) return false;
     if (fault && i.faultStatus !== fault) return false;
     if (yard && i.yard !== yard) return false;
-    if (bu && i.businessUnit !== bu) return false;
+    if (bu && incNormalizeBU(i.businessUnit) !== incNormalizeBU(bu)) return false;
     if (area && incNormalizeArea(i.area) !== area) return false;
     if (pattern && i.incidentPattern !== pattern) return false;
     return true;
@@ -507,7 +512,7 @@ function incRenderDashboard() {
   });
   setChartTotal('inc-chart-pattern', patternSorted.map(e => e[1]));
 
-  const buCount = {}; data.forEach(i => { if (i.businessUnit) buCount[i.businessUnit] = (buCount[i.businessUnit]||0)+1; });
+  const buCount = {}; data.forEach(i => { const u = incNormalizeBU(i.businessUnit); if (u) buCount[u] = (buCount[u]||0)+1; });
   const buSorted = Object.entries(buCount).sort((a,b) => b[1]-a[1]);
   incDestroyChart('bu');
   incCharts.bu = new Chart(document.getElementById('inc-chart-bu'), {
@@ -631,7 +636,7 @@ function incParseImportRow(row) {
     employeeName, employeeBirthDate: emp?.birthDate||'', employeeStartDate: emp?.startDate||'',
     plate, owner: veh?.owner||'',
     yard: String(row[36]||'').trim() || veh?.yard||'',
-    businessUnit: String(row[37]||'').trim() || veh?.businessUnit||'',
+    businessUnit: incNormalizeBU(String(row[37]||'').trim() || veh?.businessUnit),
     insuranceCompany: String(row[35]||'').trim() || veh?.insuranceCompany||'',
     location: String(row[7]||'').trim(), description: String(row[8]||'').trim(),
     faultStatus: String(row[9]||'').trim(), area: incNormalizeArea(row[10]), incidentPattern: String(row[11]||'').trim(), severity: String(row[12]||'').trim(),
@@ -693,7 +698,7 @@ function incBuildChartData(data) {
   const monthCount = ms.counts;
   const patternCount = {}; data.forEach(i => { if (i.incidentPattern) patternCount[i.incidentPattern] = (patternCount[i.incidentPattern]||0)+1; });
   const patternSorted = Object.entries(patternCount).sort((a,b)=>b[1]-a[1]);
-  const buCount = {}; data.forEach(i => { if (i.businessUnit) buCount[i.businessUnit] = (buCount[i.businessUnit]||0)+1; });
+  const buCount = {}; data.forEach(i => { const u = incNormalizeBU(i.businessUnit); if (u) buCount[u] = (buCount[u]||0)+1; });
   const buSorted = Object.entries(buCount).sort((a,b)=>b[1]-a[1]);
   const yardCount = {}; data.forEach(i => { if (i.yard) yardCount[i.yard] = (yardCount[i.yard]||0)+1; });
   const yardSorted = Object.entries(yardCount).sort((a,b)=>b[1]-a[1]);
