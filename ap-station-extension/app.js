@@ -211,7 +211,9 @@
     $('edit-status').innerHTML = Object.entries(EDIT_STATUS).map(([k, v]) => `<option value="${k}"${k === t.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
     for (const type of EVENT_TYPES) {
       const ev = (t.events || []).find((e) => e.type === type);
-      $('edit-' + type).value = toLocalInput(ev && ev.at);
+      const [d, clock] = toLocalInput(ev && ev.at).split('T');
+      $('edit-' + type + '-d').value = d || '';
+      $('edit-' + type + '-t').value = clock || '';
     }
     editHawbs = (t.hawbs || []).map((h) => ({ ...h }));   // ค่าตอนเปิดกล่อง ใช้เทียบว่าแก้อะไรไป
     $('edit-hawbs').innerHTML = '';
@@ -249,13 +251,52 @@
     return { items, renamed, changed, error };
   }
   $('edit-cancel').addEventListener('click', () => $('edit-dlg').close());
+  // ช่องเวลาแบบพิมพ์: "1640" "16.40" "840" "8" → "16:40" "08:40" "08:00" · ว่าง → '' · ใช้ไม่ได้ → null
+  function parseClock(text) {
+    const s = String(text || '').trim();
+    if (!s) return '';
+    const m = s.match(/^(\d{1,2})[:.](\d{2})$/) || s.match(/^(\d{1,2})(\d{2})$/) || s.match(/^(\d{1,2})()$/);
+    if (!m || +m[1] > 23 || +m[2] > 59) return null;
+    return `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
+  }
+  // วันที่ที่เติมให้ = วันของช่องก่อนหน้าที่กรอกไว้ ไม่มีก็วันของเที่ยว
+  function editDate(type) {
+    const own = $('edit-' + type + '-d').value;
+    if (own) return own;
+    const prev = EVENT_TYPES.slice(0, EVENT_TYPES.indexOf(type)).reverse().find((k) => $('edit-' + k + '-t').value && $('edit-' + k + '-d').value);
+    return prev ? $('edit-' + prev + '-d').value : (db.trips.find((x) => x.key === editingKey) || {}).date || '';
+  }
+  // ค่าของช่อง → 'YYYY-MM-DDTHH:MM' · ว่าง → '' · เวลาผิดรูปแบบ → null
+  function editTime(type) {
+    const clock = parseClock($('edit-' + type + '-t').value);
+    return clock ? `${editDate(type)}T${clock}` : clock;
+  }
+  function tidyTime(type) {
+    const el = $('edit-' + type + '-t'), clock = parseClock(el.value);
+    if (!clock) return;
+    el.value = clock;
+    $('edit-' + type + '-d').value = editDate(type);
+  }
+  EVENT_TYPES.forEach((type, i) => {
+    const el = $('edit-' + type + '-t');
+    el.addEventListener('blur', () => tidyTime(type));
+    el.addEventListener('focus', () => el.select());
+    el.addEventListener('input', () => {   // พิมพ์ครบ 4 ตัว → ไปช่องถัดไปเอง
+      if (!/^\d{4}$/.test(el.value) || parseClock(el.value) == null) return;
+      tidyTime(type);
+      const next = EVENT_TYPES[i + 1];
+      if (next) $('edit-' + next + '-t').focus();
+    });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tidyTime(type); $('edit-save').click(); } });
+  });
   $('edit-save').addEventListener('click', async () => {
     const t = db.trips.find((x) => x.key === editingKey);
     if (!t) return $('edit-dlg').close();
-    const times = {};
+    const times = {}, local = {};
     for (const type of EVENT_TYPES) {
-      const v = $('edit-' + type).value;
-      if (v && !(Date.parse(v) > 0)) return toast('รูปแบบเวลาไม่ถูกต้อง', true);
+      const v = editTime(type);
+      if (v === null || (v && !(Date.parse(v) > 0))) { $('edit-' + type + '-t').focus(); return toast('เวลาไม่ถูกต้อง — พิมพ์เช่น 1640 หรือ 08:30', true); }
+      local[type] = v;
       times[type] = v ? new Date(v).toISOString() : '';
     }
     const hw = readHawbRows();
@@ -298,7 +339,7 @@
       if (!times[type]) continue;
       const old = (t.events || []).find((e) => e.type === type);
       // ช่องแสดงแค่ระดับนาที: ไม่ได้แก้ = เก็บเหตุการณ์เดิมไว้ทั้งก้อน (ที่มา GPS และวินาทีไม่หาย)
-      const same = old && toLocalInput(old.at) === $('edit-' + type).value;
+      const same = old && toLocalInput(old.at) === local[type];
       if (same && reset && fromGps(old) && stale.includes(type)) continue;
       kept.push(same ? old : { type, stationId: stationOf[type], at: times[type], source: 'manual' });
     }
@@ -470,6 +511,14 @@
     toast(`ส่งออก ${list.length} เที่ยวแล้ว`);
   });
 
+  // รายการ HAWB พร้อมจำนวนของแต่ละเลข (ช่อง Total) และผลรวมของเที่ยว · ไม่มีจำนวน = "-" (ไม่นับในผลรวม)
+  function hawbTable(hawbs) {
+    if (!hawbs.length) return '';
+    const has = (v) => v !== '' && v != null;
+    const sum = hawbs.reduce((s, h) => s + (has(h.total) && Number.isFinite(Number(h.total)) ? Number(h.total) : 0), 0);
+    return `<table class="hawb-qty"><thead><tr><th>HAWB</th><th>Total</th></tr></thead><tbody>${hawbs.map((h) => `<tr><td class="mono">${esc(h.hawb)}</td><td>${has(h.total) ? esc(String(h.total)) : '-'}</td></tr>`).join('')}</tbody>${hawbs.length > 1 ? `<tfoot><tr><td>รวม</td><td>${sum}</td></tr></tfoot>` : ''}</table>`;
+  }
+
   function renderTrips() {
     const date = $('trips-date').value;
     renderDays();
@@ -505,7 +554,7 @@
         <td><b>${esc(t.plate)}</b><div class="muted">${esc(t.driver)}</div></td>
         <td class="station-pair"><span class="pk">${esc(pk ? pk.name : '?')}</span>${poly(pk)}<br>→ <span class="dl">${esc(dl ? dl.name : '?')}</span>${poly(dl)}<br><button class="linklike route-edit" data-route="${esc(t.key)}">✎ แก้เส้นทาง</button></td>
         <td>${t.hawbs.length ? `<b>${t.hawbs.length}</b> HAWB <button class="btn small" data-copy="${esc(t.key)}">คัดลอก</button>` : '<span class="muted">ยังไม่มี HAWB</span>'}
-          <div class="hawb-list mono">${t.hawbs.map((h) => esc(h.hawb)).join(' ')}</div><button class="linklike route-edit" data-hawb="${esc(t.key)}">✎ แก้ HAWB</button></td>
+          ${hawbTable(t.hawbs)}<button class="linklike route-edit" data-hawb="${esc(t.key)}">✎ แก้ HAWB</button></td>
         <td><span class="status ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
         <td class="manual">${gpsTimes(t)}</td>
         <td class="manual">${waitingCell(t, 'pick')}</td>
@@ -543,7 +592,11 @@
       await persist(['trips']);
       renderTrips();
     }));
-    $('trips-body').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEdit(b.dataset.edit)));
+    $('trips-body').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+      openEdit(b.dataset.edit);
+      // เปิดมาเพื่อลงเวลาเป็นหลัก → วางเคอร์เซอร์ที่ช่องเวลาว่างช่องแรก
+      $('edit-' + (EVENT_TYPES.find((k) => !$('edit-' + k + '-t').value) || EVENT_TYPES[0]) + '-t').focus();
+    }));
     $('trips-body').querySelectorAll('[data-hawb]').forEach((b) => b.addEventListener('click', () => {
       openEdit(b.dataset.hawb);
       const box = $('edit-hawbs').querySelector('input') || $('edit-hawb-add'); box.scrollIntoView({ block: 'center' }); box.focus();

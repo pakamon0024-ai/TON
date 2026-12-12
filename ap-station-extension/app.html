@@ -287,16 +287,16 @@
       <label class="edit-check"><input type="checkbox" id="edit-reset"> <span id="edit-reset-label"></span></label>
       <div class="muted" id="edit-reset-help"></div>
     </div>
+    <label>สถานะ <select id="edit-status"></select></label>
+    <p class="muted" style="margin:8px 0 4px">เวลาเข้า-ออก — พิมพ์ตัวเลขได้เลย เช่น <b>1640</b> = 16:40 (เว้นว่าง = ไม่มี · วันที่เติมให้ แก้ได้)</p>
+    <div class="edit-time"><span>เข้าจุดรับ</span><input type="date" id="edit-pick_in-d" aria-label="วันที่เข้าจุดรับ"><input type="text" id="edit-pick_in-t" class="mono" inputmode="numeric" maxlength="5" placeholder="--:--" autocomplete="off" aria-label="เวลาเข้าจุดรับ"></div>
+    <div class="edit-time"><span>ออกจุดรับ</span><input type="date" id="edit-pick_out-d" aria-label="วันที่ออกจุดรับ"><input type="text" id="edit-pick_out-t" class="mono" inputmode="numeric" maxlength="5" placeholder="--:--" autocomplete="off" aria-label="เวลาออกจุดรับ"></div>
+    <div class="edit-time"><span>เข้าจุดส่ง</span><input type="date" id="edit-del_in-d" aria-label="วันที่เข้าจุดส่ง"><input type="text" id="edit-del_in-t" class="mono" inputmode="numeric" maxlength="5" placeholder="--:--" autocomplete="off" aria-label="เวลาเข้าจุดส่ง"></div>
+    <div class="edit-time"><span>ออกจุดส่ง</span><input type="date" id="edit-del_out-d" aria-label="วันที่ออกจุดส่ง"><input type="text" id="edit-del_out-t" class="mono" inputmode="numeric" maxlength="5" placeholder="--:--" autocomplete="off" aria-label="เวลาออกจุดส่ง"></div>
     <p class="muted" style="margin:8px 0 4px">HAWB · Packing No. · CTN</p>
     <div id="edit-hawbs"></div>
     <button type="button" class="btn small" id="edit-hawb-add">＋ เพิ่ม HAWB</button>
-    <label>สถานะ <select id="edit-status"></select></label>
-    <p class="muted" style="margin:8px 0 4px">เวลาเข้า-ออก (เว้นว่าง = ไม่มี)</p>
-    <label>เข้าจุดรับ <input type="datetime-local" id="edit-pick_in"></label>
-    <label>ออกจุดรับ <input type="datetime-local" id="edit-pick_out"></label>
-    <label>เข้าจุดส่ง <input type="datetime-local" id="edit-del_in"></label>
-    <label>ออกจุดส่ง <input type="datetime-local" id="edit-del_out"></label>
-    <div class="btn-row" style="margin-top:12px">
+    <div class="btn-row edit-actions">
       <button class="btn primary" id="edit-save">บันทึก</button>
       <button class="btn ghost" id="edit-cancel">ยกเลิก</button>
     </div>
