@@ -26,14 +26,16 @@
   // lines = [{ words: [{ text, conf, x0, y0, x1, y1 }] }] (เรียงตามบรรทัดบนลงล่าง)
   function parseLines(lines) {
     // ชื่อหัวคอลัมน์ที่ลูกค้าใช้ต่างกัน: HAWB = WAYBILL_NUMBER · CTN = PALLET (ตัวเดียวกัน) · PACKING NO. = INV NO.
-    const RE_HAWB = /^(hawb|waybill)/i, RE_CTN = /^(ctns?|pallets?)$/i, RE_PACK = /^(packing|inv(oice)?\b)/i;   // OCR อาจอ่านติดกันเป็น PACKINGNO.
+    // ลูกค้าบางแบบเขียนจำนวนเป็น PLT หรือ QTY และเลข Packing เป็น PK/L (OCR อาจอ่าน / เป็น I, l, 1)
+    const RE_HAWB = /^(hawb|waybill)/i, RE_CTN = /^(ctns?|pallets?|plts?|qty)$/i, RE_PACK = /^(packing|inv(oice)?\b|pk[\/\\|il1!]?l$|p\/l$)/i;
+    const CTN_ORDER = [/^(ctns?|pallets?)$/i, /^plts?$/i, /^qty$/i];   // มีหลายคอลัมน์จำนวน → ใช้ CTN/PALLET ก่อน   // OCR อาจอ่านติดกันเป็น PACKINGNO.
     const RE_TOTAL = /^total$/i;   // ภาพแผนที่ทำเสร็จแล้ว (แบบเดียวกับที่ระบบส่งออก) ใช้ "Total" แทน CTN
     const hdrIdx = lines.findIndex((l) => l.words.some((w) => RE_CTN.test(w.text) || RE_TOTAL.test(w.text)) && l.words.some((w) => RE_HAWB.test(w.text) || RE_PACK.test(w.text)));
     let cols = null, header = null;
     if (hdrIdx >= 0) {
       const ws = lines[hdrIdx].words;
       const pick = (re) => ws.find((w) => re.test(w.text));
-      const h = pick(RE_HAWB), c = pick(RE_CTN) || pick(RE_TOTAL), p = pick(RE_PACK);
+      const h = pick(RE_HAWB), c = pick(CTN_ORDER[0]) || pick(CTN_ORDER[1]) || pick(CTN_ORDER[2]) || pick(RE_TOTAL), p = pick(RE_PACK);
       // ตำแหน่งหัวคอลัมน์รถ/คนขับ (ถ้ามี) = ภาพแผนที่จัดคันแล้ว → อ่านทะเบียน/คนขับตามเส้นตารางต่อ
       const at = (re) => { const w = pick(re); return w ? cx(w) : null; };
       if (c) header = { total: cx(c), truck: at(/^t\w{1,2}ck$/i), driver: at(/^driver/i) };
@@ -55,10 +57,12 @@
     const rows = [];
     for (let i = hdrIdx + 1; i < lines.length; i++) {
       const ws = lines[i].words;
-      const longNum = (w) => isDigitLike(w.text) && digitsOf(w.text).length >= 8 && digitsOf(w.text).length <= 12;
+      // วันที่ (12/11/2026) และขนาดกล่อง (100*80*128) มีเลขครบ 8 หลักได้ แต่ไม่ใช่ HAWB/Packing
+      const notRef = (t) => /\d{1,2}\/\d{1,2}\/\d{2,4}|\d\s*[*×]\s*\d|\d\s*\([LWH]\)/i.test(t);
+      const longNum = (w) => !notRef(w.text) && isDigitLike(w.text) && digitsOf(w.text).length >= 8 && digitsOf(w.text).length <= 12;
       const smallNum = (w) => parseCtn(w.text) != null && String(w.text).replace(/[\[\]|()\s]/g, '').length <= 5;
       // เลขอ้างอิงที่เป็นตัวอักษรผสมตัวเลข เช่น INV NO. "MN60001TAF" (ต้องมีทั้งตัวอักษรและตัวเลข ไม่ใช่เลขล้วน)
-      const alnumTok = (w) => { const t = String(w.text).replace(/[^A-Za-z0-9\-_/]/g, ''); return t.length >= 4 && t.length <= 25 && /\d/.test(t) && /[A-Za-z]/.test(t) && !isDigitLike(w.text); };
+      const alnumTok = (w) => { const t = String(w.text).replace(/[^A-Za-z0-9\-_/]/g, ''); return !notRef(w.text) && t.length >= 4 && t.length <= 25 && /\d/.test(t) && /[A-Za-z]/.test(t) && !isDigitLike(w.text); };
       const packTok = (w) => longNum(w) || alnumTok(w);
       let hw, cw, pw;
       if (cols) {

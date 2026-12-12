@@ -41,7 +41,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg && msg.type === 'sync-now') { queued(() => runCycle(false)).then(reply); return true; }
 });
 
-const isActive = (t, cutoff) => t.status !== 'done' && t.date >= cutoff;
+const isActive = (t, cutoff) => t.status !== 'done' && t.status !== 'cancelled' && t.date >= cutoff;
 
 // รันทีละงาน กัน GPS รอบใหม่/ซิงก์ซ้อนกันเขียนทับ storage
 let chain = Promise.resolve();

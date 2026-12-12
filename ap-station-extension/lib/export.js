@@ -33,6 +33,7 @@
 
   function remarkOf(t, eff, now) {
     const out = [...(t.remarks || [])];
+    if (t.status === 'cancelled') out.unshift('ยกเลิกงาน');
     const has = (type) => eff.events.some((e) => e.type === type);
     const past = ['at_delivery', 'pending_delivery_entry', 'done'].includes(t.status);
     if (past && !has('pick_in') && !has('pick_out')) out.push('ไม่ทราบเวลาจุดรับ');

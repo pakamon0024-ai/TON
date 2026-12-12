@@ -260,7 +260,7 @@ export async function runPoll(cfg, fetchFn) {
       if (await db.patchTrip(row.id, row.rev, c)) { row.data = c; row.rev += 1; }
       else status.conflicts++;
     }
-    const tracked = rows.filter((r) => r.kind === 'trip' && r.data && !r.data._deleted && r.data.status !== 'done' && r.data.date >= cutoff);
+    const tracked = rows.filter((r) => r.kind === 'trip' && r.data && !r.data._deleted && r.data.status !== 'done' && r.data.status !== 'cancelled' && r.data.date >= cutoff);
     status.tracked = tracked.length;
     if (!tracked.length) {
       status.ok = true; status.message = 'ไม่มีเที่ยวที่ต้องติดตาม';

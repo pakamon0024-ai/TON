@@ -161,8 +161,29 @@
   // ---------- ตาราง → รายการแผน ----------
   const KEYS = ['date', 'from', 'planPick', 'to', 'planDel', 'type', 'total', 'job', 'remark'];
 
+  // หัวตารางแบบ "จองงาน" (ตารางเดียวกับที่ใช้จองรถ): จุดรับหลายช่อง | เวลารับงาน | จุดส่งหลายช่อง | เวลาส่ง | ชนิดรถ | จำนวนรถ | ชื่องาน | REMARK
+  // หาจากตำแหน่งคอลัมน์ "เวลา…" สองช่อง (จำนวนจุดรับ/ส่งเปลี่ยนได้) · จุดแรกของแต่ละฝั่งเป็นสถานที่รับ/ส่ง จุดที่เหลือไปอยู่หมายเหตุ
+  function mapPlanHeader(cells) {
+    const t = cells.map((c) => String(c || '').replace(/\s/g, ''));
+    const hasMark = t.filter((x) => /จุดที่|ชนิดร|จำนวนรถ|จํานวนรถ|rea?mrk|remark/i.test(x)).length >= 2;
+    if (!hasMark) return null;
+    let times = [];
+    t.forEach((x, i) => { if (/^เวล/.test(x)) times.push(i); });
+    if (times.length < 2 && cells.length === 13) times = [5, 8];   // OCR อ่านหัวคอลัมน์เวลาเพี้ยน → ใช้ตำแหน่งมาตรฐานของตารางจองงาน (จุดรับ 5 · จุดส่ง 2)
+    const [p, q] = times;
+    if (!(p >= 1 && q > p + 1)) return null;
+    const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+    return {
+      col: { from: 0, planPick: p, to: p + 1, planDel: q, type: q + 1, total: q + 2, job: q + 3, remark: q + 4 },
+      found: true,
+      plan: { fromCols: range(0, p), toCols: range(p + 1, q) }
+    };
+  }
+
   // หัวตาราง → ตำแหน่งคอลัมน์ { key: index } · หาไม่ครบแต่มี 9 คอลัมน์ → ใช้ลำดับมาตรฐานของแผน SGL
   function mapHeader(cells) {
+    const planMap = mapPlanHeader(cells);
+    if (planMap) return planMap;
     const col = {};
     const norm = cells.map((c) => String(c || '').toLowerCase().replace(/\s/g, ''));
     norm.forEach((t, i) => {
@@ -180,15 +201,76 @@
     return { col, found };
   }
 
+
+  // ---------- รายงานของลูกค้า (Q…-SGL-EXTRA): 16 คอลัมน์ ไม่มีหัวตารางในกริด ----------
+  // No. | วันที่ | รูท | เวลารายงานตัว | สถานที่รับ | แพลน/เข้าจริง/ออกจริง | สถานที่ส่ง | แพลน/เข้าจริง/ออกจริง | Truck type | Truck No. | Driver | Tel.
+  // ใช้เฉพาะ แพลน + ทะเบียน + ชื่อคนขับ · เวลาจริงไม่นำเข้า · เบอร์โทรไม่อ่านและไม่เก็บ
+  const REPORT_COLS = { date: 1, from: 4, planPick: 5, to: 8, planDel: 9, type: 12, plate: 13, driver: 14 };
+  const REPORT_WIDTH = 16;
+  const lineList = (v) => String(v || '').split(/\n+/).map(cleanText).filter(Boolean);
+  const reportRow = (cells) => !!cells && cells.length === REPORT_WIDTH && (!!parseDate(lineList(cells[REPORT_COLS.date])[0]) || /\d{2}-\d{4}/.test(String(cells[REPORT_COLS.plate] || '')));
+  function isReportTable(table) {
+    const good = table.filter(reportRow).length;
+    return good >= 2 && good >= table.length / 2;
+  }
+  // รหัสพนักงานนำหน้าชื่อ ("A5845 ศุภกิตติ์ สุวรรณลี") ไม่ใช่ส่วนของชื่อ
+  const stripDriverCode = (s) => String(s || '').replace(/^[A-Za-z]{0,2}\d{3,5}\s+(?=[\u0E00-\u0E7F])/, '').trim();
+  const normType = (s) => String(s || '').toUpperCase().replace(/\s/g, '').replace(/^G/, '6').replace(/^(\d+)([A-Z])\2+$/, '$1$2');   // "6WW" (ตัวอักษรซ้ำจากการอ่านขยาย) → "6W"
+  function respaceEntries(entries) {
+    // ชื่อเดียวกันที่ต่างกันแค่เว้นวรรค ("SGLLCB" / "SGL LCB") → ใช้แบบที่เว้นวรรคครบกว่าทั้งตาราง
+    const spelled = new Map();
+    const words = (x) => x.split(' ').length;
+    for (const e of entries) for (const k of ['from', 'to']) { const n = normPlace(e[k]), cur = spelled.get(n); if (!cur || words(e[k]) > words(cur)) spelled.set(n, e[k]); }
+    for (const e of entries) for (const k of ['from', 'to']) e[k] = spelled.get(normPlace(e[k]));
+  }
+  function parseReport(table, confs) {
+    const C = REPORT_COLS, entries = [];
+    let lastDate = '';
+    table.forEach((cells, r) => {
+      if (!reportRow(cells)) return;
+      const date = parseDate(lineList(cells[C.date])[0]);
+      const pk = lineList(cells[C.from]).filter((v) => !/^[-–—_.]+$/.test(v));
+      const dl = lineList(cells[C.to]);
+      const from = pk[0] || '', to = dl[0] || '';
+      if (!from && !to) return;
+      const flags = {};
+      const low = (k) => !!(confs && confs[r] && confs[r][C[k]] < LOW_CONF);
+      if (low('from')) flags.from = 'ตรวจชื่อสถานที่รับกับภาพ';
+      if (low('to')) flags.to = 'ตรวจชื่อสถานที่ส่งกับภาพ';
+      if (low('plate')) flags.plate = 'ตรวจทะเบียนกับภาพ';
+      if (low('driver')) flags.driver = 'ตรวจชื่อคนขับกับภาพ';
+      // ชื่อสั้นและไม่มีตัวอังกฤษเลย (เช่น NTN ที่ OCR อ่านเป็น "ผาม") มักอ่านผิดแม้ OCR มั่นใจ → ให้ตรวจ
+      const odd = (v) => !!v && !/[A-Za-z0-9]/.test(v) && String(v).replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\s]/g, '').length < 5;
+      if (odd(from) && !flags.from) flags.from = 'ชื่อสั้นผิดปกติ ตรวจกับภาพ';
+      if (odd(to) && !flags.to) flags.to = 'ชื่อสั้นผิดปกติ ตรวจกับภาพ';
+      if (!date && !lastDate) flags.date = 'อ่านวันที่ไม่ได้';
+      const pick = lineList(cells[C.planPick])[0] || '', del = lineList(cells[C.planDel])[0] || '';
+      if (!parseTime(pick) && !/ค้าง/.test(pick)) flags.planPick = 'ตรวจเวลารับ';
+      if (!parseTime(del)) flags.planDel = 'ตรวจเวลาส่ง';
+      // ช่องที่รวมหลายแถว (หลายจุดรับ → ส่งที่เดียว) = หนึ่งรอบ: จุดแรกเป็นสถานที่รับ จุดที่เหลือไว้ในหมายเหตุ
+      const extra = pk.length > 1 ? 'รับเพิ่ม: ' + pk.slice(1).join(', ') : '';
+      entries.push({
+        date: date || lastDate, from, to, planPick: parseTime(pick) || pick, planDel: parseTime(del) || del, type: normType(lineList(cells[C.type])[0]),
+        total: 1, job: '', remark: extra, plate: cleanText(cells[C.plate]), driver: stripDriverCode(String(cells[C.driver] || '').split(/\n+/)[0].replace(/\s+/g, ' ').trim()), flags
+      });
+      if (date) lastDate = date;
+    });
+    respaceEntries(entries);
+    return { entries, hasHeader: false, bookingPlan: false, report: true };
+  }
+
   // table = [[ข้อความของช่อง]] · แถวแรกที่มี From/To = หัวตาราง · คืน { entries, hasHeader }
   // confs (ถ้ามี) = ความมั่นใจของ OCR รายช่อง ใช้ติดธงให้ตรวจชื่อสถานที่
   const LOW_CONF = 90;
   function parseTable(table, confs) {
-    let head = -1, map = null;
+    let head = -1, map = null, plan = null, planDate = '';
     for (let i = 0; i < Math.min(4, table.length); i++) {
       const m = mapHeader(table[i]);
-      if (m.found) { head = i; map = m.col; break; }
+      if (m.found) { head = i; map = m.col; plan = m.plan || null; break; }
     }
+    // ตารางจองงาน: วันที่อยู่ในแถวชื่อเรื่องด้านบน ("จองงานวันที่ 4/12/2026") ไม่ใช่คอลัมน์ · ใช้กับทุกแถว
+    if (plan) for (let i = 0; i <= head && !planDate; i++) planDate = parseDate(table[i].join(' ')) ? table[i].join(' ') : '';
+    if (!map && isReportTable(table)) return parseReport(table, confs);
     if (!map) {
       const first = table[0] || [];
       if (first.length !== KEYS.length) return { entries: [], hasHeader: false };
@@ -199,9 +281,16 @@
     for (let r = head + 1; r < table.length; r++) {
       const cells = table[r];
       const get = (k) => (map[k] === undefined ? '' : cleanText(cells[map[k]]));
-      const from = get('from'), to = get('to');
+      let from = get('from'), to = get('to'), extra = '';
+      if (plan) {
+        // หลายจุดในแถวเดียว: จุดแรกเป็นสถานที่รับ/ส่งของรอบ · จุดที่เหลือบันทึกในหมายเหตุ (ช่อง "-" คือว่าง)
+        const pts = (cols) => cols.map((c) => cleanText(cells[c])).filter((v) => v && !/^[-–—_.]+$/.test(v));
+        const pk = pts(plan.fromCols), dl = pts(plan.toCols);
+        from = pk[0] || ''; to = dl[0] || '';
+        extra = [pk.length > 1 ? 'รับเพิ่ม: ' + pk.slice(1).join(', ') : '', dl.length > 1 ? 'ส่งเพิ่ม: ' + dl.slice(1).join(', ') : ''].filter(Boolean).join(' · ');
+      }
       if (!from && !to) continue;
-      const rawDate = get('date');
+      const rawDate = plan ? planDate : get('date');
       const date = parseDate(rawDate);
       const flags = {};
       const low = (k) => !!(confs && confs[r] && map[k] !== undefined && confs[r][map[k]] < LOW_CONF);
@@ -213,18 +302,14 @@
       if (!(total >= 1 && total <= 30)) { flags.total = 'อ่านจำนวน (Total) ไม่ได้ — ใส่ 1 ไว้ก่อน'; total = 1; }
       const pick = get('planPick'), del = get('planDel');
       const planPick = parseTime(pick) || pick, planDel = parseTime(del) || del;
-      if (!parseTime(pick)) flags.planPick = 'ตรวจเวลารับ';
+      if (!parseTime(pick) && !/ค้าง/.test(pick)) flags.planPick = 'ตรวจเวลารับ';   // "ขึ้นค้าง" = งานค้าง ไม่ใช่เวลาที่อ่านผิด
       if (!parseTime(del)) flags.planDel = 'ตรวจเวลาส่ง';
-      const type = get('type').toUpperCase().replace(/\s/g, '').replace(/^G/, '6');
-      entries.push({ date: date || lastDate, from, to, planPick, planDel, type, total, job: get('job'), remark: get('remark'), flags });
+      const type = normType(get('type'));
+      entries.push({ date: date || lastDate, from, to, planPick, planDel, type, total, job: get('job'), remark: [get('remark'), extra].filter(Boolean).join(' · '), flags });
       if (date) lastDate = date;
     }
-    // ชื่อเดียวกันที่ต่างกันแค่เว้นวรรค ("SGLLCB" / "SGL LCB") → ใช้แบบที่เว้นวรรคครบกว่าทั้งตาราง
-    const spelled = new Map();
-    const words = (x) => x.split(' ').length;
-    for (const e of entries) for (const k of ['from', 'to']) { const n = normPlace(e[k]), cur = spelled.get(n); if (!cur || words(e[k]) > words(cur)) spelled.set(n, e[k]); }
-    for (const e of entries) for (const k of ['from', 'to']) e[k] = spelled.get(normPlace(e[k]));
-    return { entries, hasHeader: head >= 0 };
+    respaceEntries(entries);
+    return { entries, hasHeader: head >= 0, bookingPlan: !!plan };
   }
 
   // Total N → N แถว (แต่ละแถวใส่ทะเบียนของตัวเอง รถคันเดียวใส่หลายแถว = หลายรอบ)
@@ -235,7 +320,7 @@
       for (let i = 0; i < n; i++) {
         rows.push({
           id: makeId(), date: e.date, from: e.from, to: e.to, planPick: e.planPick || '', planDel: e.planDel || '',
-          type: e.type || '', job: e.job || '', remark: e.remark || '', plate: '', driverId: '', manual: {}, ...(extra || {})
+          type: e.type || '', job: e.job || '', remark: e.remark || '', plate: e.plate || '', driverId: e.driverId || '', manual: {}, ...(extra || {})
         });
       }
     }
@@ -353,7 +438,9 @@
       const ev = trip && (trip.events || []).find((e) => e.type === type);
       const gps = clock(ev && ev.at, row.date);
       const typed = ((row.manual || {})[k] || '').trim();
-      out[k] = { v: typed || (carry ? '' : gps), manual: !!typed, gps };
+      // แถวขึ้นค้างซ่อนเวลาจาก GPS (เป็นของรอบวันนี้) แต่ต้องแสดงเวลาที่ผู้ใช้บันทึกเองจากปุ่ม "แก้" (source 'manual')
+      const shown = carry ? (ev && ev.source === 'manual' ? gps : '') : gps;
+      out[k] = { v: typed || shown, manual: !!typed, gps };
     }
     return out;
   }
@@ -446,7 +533,7 @@
   const sortRows = (rows) => [...rows].sort((a, b) => (a.pos || 0) - (b.pos || 0) || (a.id < b.id ? -1 : 1));
 
   const api = {
-    findGrid, cellInk, wordSpans, respace, cleanText, parseDate, parseTime, planChoices, planMinutes, mapHeader, parseTable, expand,
+    findGrid, cellInk, wordSpans, respace, cleanText, parseDate, parseTime, planChoices, planMinutes, mapHeader, parseTable, expand, REPORT_COLS,
     normPlace, stationFor, placeScore, matchStation, suggestName, formDate, clock, isCarry, actuals, typedIso, applyManual, fmtPhone, tripKey, plateKey, parseDriverLines, sortRows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -488,6 +488,9 @@
 
     // ---------- นำเข้าภาพ → ตัวอย่างให้ตรวจ → ยืนยัน ----------
     const PREVIEW = [['date', 'วันที่', 10], ['from', 'สถานที่รับ', 24], ['planPick', 'แพลนรับ', 7], ['to', 'สถานที่ส่ง', 24], ['planDel', 'แพลนส่ง', 7], ['type', 'Type', 4], ['total', 'Total', 3], ['job', 'ชื่องาน', 12], ['remark', 'Remark', 30]];
+    // รายงานของลูกค้ามีทะเบียน/คนขับด้วย → แสดงเพิ่มสองช่อง (ไม่มีเบอร์โทร)
+    const PREVIEW_CAR = [...PREVIEW.slice(0, 7), ['plate', 'ทะเบียน', 9], ['driver', 'คนขับ', 16], ...PREVIEW.slice(7)];
+    const previewCols = () => (draft && draft.entries.some((e) => e.plate || e.driver) ? PREVIEW_CAR : PREVIEW);
     function renderPreview() {
       const box = $('sgl-preview');
       if (!draft) { box.innerHTML = ''; return; }
@@ -497,8 +500,8 @@
       box.innerHTML = `<div class="notice info bk-send"><h3>ตรวจข้อมูลที่อ่านได้ก่อนเพิ่มลงตาราง — ${draft.entries.length} รายการ → ${total} แถว (แตกตาม Total)</h3>
         <p style="margin:4px 0 8px"><b>เทียบกับภาพทุกช่อง</b> โดยเฉพาะช่องสีส้ม (OCR ไม่มั่นใจ) · <span class="sgl-matched-key">ช่องสีเขียว</span> = ใช้ชื่อสถานีในระบบที่คล้ายกัน ตรวจว่าเป็นที่เดียวกัน (ชื่อเดิมอยู่ใต้ช่อง) · ชื่อที่แก้ตรงนี้ ระบบจะจำไว้แก้ให้ครั้งหน้า</p>
         <details class="bk-img" open><summary>ภาพต้นฉบับ</summary><img src="${draft.imageUrl}" alt="ภาพแผน SGL"></details>
-        <div class="table-wrap"><table class="sgl-tbl"><thead><tr>${PREVIEW.map((c) => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>
-        ${draft.entries.map((en, i) => `<tr>${PREVIEW.map(([k, , size]) => `<td><input class="sgl-in${en.flags[k] ? ' sgl-flag' : ''}${en.matched && en.matched[k] ? ' sgl-matched' : ''}" data-sgl-pv="${k}" data-i="${i}" ${k === 'date' ? 'type="date"' : `size="${size}"`}${k === 'planPick' || k === 'planDel' ? ' list="sgl-time-list" autocomplete="off"' : ''} value="${esc(en[k])}"${en.flags[k] ? ` title="${esc(en.flags[k])}"` : k === 'remark' ? ` title="${esc(en[k])}"` : ''}>${en.matched && en.matched[k] ? `<div class="sgl-from">ในภาพ: ${esc(en.matched[k])}</div>` : ''}</td>`).join('')}<td><button class="bk-del" data-sgl-pvdel="${i}" title="ไม่นำเข้ารายการนี้">✕</button></td></tr>`).join('')}
+        <div class="table-wrap"><table class="sgl-tbl"><thead><tr>${previewCols().map((c) => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>
+        ${draft.entries.map((en, i) => `<tr>${previewCols().map(([k, , size]) => `<td><input class="sgl-in${en.flags[k] ? ' sgl-flag' : ''}${en.matched && en.matched[k] ? ' sgl-matched' : ''}" data-sgl-pv="${k}" data-i="${i}" ${k === 'date' ? 'type="date"' : `size="${size}"`}${k === 'planPick' || k === 'planDel' ? ' list="sgl-time-list" autocomplete="off"' : ''} value="${esc(en[k])}"${en.flags[k] ? ` title="${esc(en.flags[k])}"` : k === 'remark' ? ` title="${esc(en[k])}"` : ''}>${en.matched && en.matched[k] ? `<div class="sgl-from">ในภาพ: ${esc(en.matched[k])}</div>` : ''}</td>`).join('')}<td><button class="bk-del" data-sgl-pvdel="${i}" title="ไม่นำเข้ารายการนี้">✕</button></td></tr>`).join('')}
         </tbody></table></div>
         <div class="bk-plan-row" style="margin-top:8px">
           ${existing ? `<label>วันที่นี้มีอยู่แล้ว ${existing} แถว <select id="sgl-pv-mode"><option value="">— เลือก —</option><option value="append"${draft.mode === 'append' ? ' selected' : ''}>เพิ่มต่อท้าย (แผนเพิ่มเติม)</option><option value="replace"${draft.mode === 'replace' ? ' selected' : ''}>แทนที่แถวที่ยังไม่ส่ง Tracking</option></select></label>` : ''}
@@ -540,6 +543,15 @@
         if (raw && en.edited[k] && Sgl.normPlace(raw) !== Sgl.normPlace(en[k])) fix[Sgl.normPlace(raw)] = en[k];
       }));
       db().bkConfig.sglFix = fix;
+      // ชื่อคนขับจากรายงานลูกค้า → คนขับในฐานข้อมูลของเมนูนี้ (ชื่อตรงทั้งคำ) · ไม่พบ = ปล่อยว่างให้เลือกเอง
+      const driverDb = db().sglMaster.filter((x) => x.type === 'driver' && x.name);
+      let noDriver = 0;
+      draft.entries.forEach((en) => {
+        if (!en.driver) return;
+        const hit = driverDb.find((x) => Sgl.normPlace(x.name) === Sgl.normPlace(en.driver));
+        en.driverId = hit ? hit.id : '';
+        if (!hit) noDriver++;
+      });
       let added = 0;
       for (const d of dates) {
         let pos = nextPos(d);
@@ -551,7 +563,7 @@
       date = dates[0];
       await persist(['sglRows', 'trips', 'bkConfig']);
       closePreview(); redraw();
-      toast(`เพิ่ม ${added} แถวลงตาราง`);
+      toast(`เพิ่ม ${added} แถวลงตาราง${noDriver ? ` · ไม่พบคนขับในฐานข้อมูล ${noDriver} แถว (เลือกเองในตาราง)` : ''}`);
     });
 
     async function importImage(file) {
@@ -561,7 +573,7 @@
       try {
         const res = await Ocr.recognizeGrid(file, (m) => { prog.textContent = m; });
         const parsed = Sgl.parseTable(res.table, res.confs);
-        if (!parsed.entries.length) { prog.textContent = 'ไม่พบตารางแผน (ต้องเห็นหัวตาราง From place / To Place และเส้นตารางครบ)'; return toast('อ่านภาพไม่พบรายการ', true); }
+        if (!parsed.entries.length) { prog.textContent = 'ไม่พบตารางแผน (ต้องเห็นหัวตาราง From place / To Place หรือหัวตาราง "จองงาน" (เวลารับงาน · เวลาส่ง) และเส้นตารางครบ)'; return toast('อ่านภาพไม่พบรายการ', true); }
         const known = knownPlaces(), fix = db().bkConfig.sglFix || {};
         for (const en of parsed.entries) {
           en.raw = { from: en.from, to: en.to };
@@ -581,7 +593,7 @@
         }
         if (draft && draft.imageUrl) URL.revokeObjectURL(draft.imageUrl);
         draft = { entries: parsed.entries, imageUrl: URL.createObjectURL(file), mode: '' };
-        prog.textContent = `อ่านได้ ${parsed.entries.length} รายการ — ตรวจด้านล่างแล้วกดเพิ่มลงตาราง`;
+        prog.textContent = `อ่านได้ ${parsed.entries.length} รายการ${parsed.bookingPlan ? ' (ตารางจองงาน: จำนวนแถวตามช่องจำนวนรถ · ใช้จุดรับ/จุดส่งจุดที่ 1 ส่วนจุดอื่นอยู่ในหมายเหตุ)' : ''}${parsed.report ? ' (รายงานลูกค้า: นำเข้าแพลน ทะเบียน คนขับ · ไม่นำเข้าเวลาจริงและเบอร์โทร · หลายจุดรับในรอบเดียวใช้จุดแรก ที่เหลืออยู่ในหมายเหตุ)' : ''} — ตรวจด้านล่างแล้วกดเพิ่มลงตาราง`;
         renderPreview();
       } catch (err) {
         prog.textContent = 'อ่านภาพไม่สำเร็จ: ' + (err && err.message ? err.message : err);

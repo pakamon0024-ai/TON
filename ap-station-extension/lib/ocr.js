@@ -133,23 +133,33 @@
       if (k < 0) k = groups.push(g) - 1;
       row.truck = k;
     });
-    if (!groups.length) return null;
     const plateOk = (t) => /\d{1,3}\s*-\s*\d{3,4}/.test(t);
+    const readPlate = async (r) => {
+      if (cPlate < 0 || cPlate === cDriver) return '';
+      const cell = R.cellCanvas(r, cPlate);
+      if (!cell) return '';
+      const digits = await R.read(await getWorker(), cell, '7', '0123456789-');
+      return plateOk(digits) ? digits : (await R.readBest(cell, '7')).text;   // ทะเบียนที่มีตัวอักษรไทย
+    };
+    const readName = async (r) => {
+      const cell = cDriver >= 0 ? R.cellCanvas(r, cDriver) : null;
+      return cell ? (await R.readBest(cell, '7')).text.replace(/\s+/g, ' ').trim() : '';
+    };
     const out = [];
     for (let k = 0; k < groups.length; k++) {
       onStatus(`กำลังอ่านรถ/คนขับ ${k + 1}/${groups.length} คัน…`);
-      const r = groups[k], seen = { plate: '', name: '' };
-      if (cPlate >= 0 && cPlate !== cDriver) {
-        const cell = R.cellCanvas(r, cPlate);
-        if (cell) {
-          seen.plate = await R.read(await getWorker(), cell, '7', '0123456789-');
-          if (!plateOk(seen.plate)) seen.plate = (await R.readBest(cell, '7')).text;   // ทะเบียนที่มีตัวอักษรไทย
-        }
-      }
-      const nameCell = cDriver >= 0 ? R.cellCanvas(r, cDriver) : null;
-      if (nameCell) seen.name = (await R.readBest(nameCell, '7')).text.replace(/\s+/g, ' ').trim();
-      out.push(seen);
+      out.push({ plate: await readPlate(groups[k]), name: await readName(groups[k]) });
     }
+    // คันที่ไม่มีทั้ง PACKING NO. และ HAWB (จัดรถไว้แล้ว รอเลข) ไม่มีแถวข้อมูลให้จับ → ไล่ช่องรถที่เหลือในตาราง มีทะเบียน = หนึ่งคัน
+    out.extra = [];
+    for (let r = 0; r < grid.rows.length; r++) {
+      if (groups.includes(r)) continue;
+      const plate = await readPlate(r);
+      if (!/[0-9ก-ฮ]\s*-\s*\d{3,4}/.test(plate)) continue;   // แถวหัวตาราง/แถวว่างไม่มีรูปแบบทะเบียน
+      onStatus(`กำลังอ่านคันที่ยังไม่มี HAWB (${out.extra.length + 1})…`);
+      out.extra.push({ plate, name: await readName(r) });
+    }
+    if (!out.length && !out.extra.length) return null;
     await (await getWorker()).setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
     return out;
   }
@@ -255,10 +265,13 @@
 
     const table = [], confs = [];
     let col = {};
+    if (grid.cols.length === 16) col = { ...Sgl.REPORT_COLS };   // รายงานของลูกค้า (ไม่มีหัวตารางในกริด): ใช้ตำแหน่งคอลัมน์มาตรฐาน
     const total = grid.rows.length * grid.cols.length;
     let n = 0;
     // คอลัมน์ตัวเลข/อังกฤษ: อ่านด้วยตัวอ่านอังกฤษจำกัดตัวอักษร (แม่นกว่า) ถ้าได้ค่าที่ใช้ไม่ได้ค่อยอ่านแบบไทย (เช่น "ขึ้นค้าง")
-    const LATIN = { date: ['0123456789/', Sgl.parseDate], planPick: ['0123456789:.', Sgl.parseTime], planDel: ['0123456789:.', Sgl.parseTime], total: ['0123456789', (x) => /^\d{1,2}$/.test(x)], type: ['0123456789WwHhLlTt', (x) => /^\d{1,2}\s*[WwHhLlTt]+$/.test(x)] };
+    // ช่องเวลาที่รวมหลายแถว (หลายจุดรับ) = หลายบรรทัด ทุกบรรทัดต้องเป็นเวลา · "ขึ้นค้าง" ผ่านด้วย
+    const timeLines = (x) => { const ls = String(x || '').split(/\n+/).map((l) => l.trim()).filter(Boolean); return !!ls.length && ls.every((l) => Sgl.parseTime(l) || /ค้าง/.test(l)); };
+    const LATIN = { date: ['0123456789/', Sgl.parseDate], planPick: ['0123456789:.', timeLines], planDel: ['0123456789:.', timeLines], total: ['0123456789', (x) => /^\d{1,2}$/.test(x)], type: ['0123456789WwHhLlTtGg', (x) => /^[\dGg]{1,2}\s*[WwHhLlTt]+$/.test(x)] };   // G = เลข 6 ที่ OCR มักอ่านเป็นตัว G (parseTable แปลงกลับเป็น 6)
     for (let r = 0; r < grid.rows.length; r++) {
       const cells = [], cellConf = [];
       for (let c = 0; c < grid.cols.length; c++) {
@@ -268,8 +281,22 @@
         const key = Object.keys(col).find((k) => col[k] === c);
         const oneLine = canvas.ink.h < 65 * Math.max(1, scale / 2.4);   // ความสูงตัวอักษรจริง ไม่รวมขอบขาว (สองบรรทัดสูงราว 85 ขึ้นไป)
         let text = '', conf = 100;
-        if (LATIN[key]) {
+        if (LATIN[key] && !oneLine && (key === 'planPick' || key === 'planDel')) {
+          // หลายจุดรับในรอบเดียว: ช่องเวลามีหลายบรรทัด → อ่านทั้งช่องแบบหลายบรรทัด (ตัวอ่านเลขแบบบรรทัดเดียวใช้ไม่ได้)
+          ({ text, conf } = await readBest(canvas, '6'));
+          if (!LATIN[key][1](text)) { const alt = await read(eng, canvas, '6', LATIN[key][0]); if (LATIN[key][1](alt)) text = alt; }
+        } else if (LATIN[key]) {
           text = await read(eng, canvas, '7', LATIN[key][0]);
+          if (!LATIN[key][1](text)) {   // ตัวเล็ก/พื้นสี (เช่น "6W" ในช่องชนิดรถ) อ่านผิดที่ขนาดเดิม → ลองขยาย 3-4 เท่าแล้วอ่านทีละบรรทัด (ทดสอบแล้ว 6W/10W อ่านได้ที่ขนาดนี้ psm 7)
+            for (const f of [3, 4, 2, 0.6]) {
+              const iw = canvas.width - MARGIN * 2, ih = canvas.height - MARGIN * 2;
+              const c2 = newCanvas(Math.round(iw * f) + MARGIN * 2, Math.round(ih * f) + MARGIN * 2), g2 = c2.getContext('2d');
+              g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.imageSmoothingQuality = 'high';
+              g2.drawImage(canvas, MARGIN, MARGIN, iw, ih, MARGIN, MARGIN, Math.round(iw * f), Math.round(ih * f));
+              const t2 = await read(eng, c2, '7', LATIN[key][0]);
+              if (LATIN[key][1](t2)) { text = t2; break; }
+            }
+          }
           if (!LATIN[key][1](text)) {
             const alt = await read(thai, canvas, oneLine ? '7' : '6', '');
             if (LATIN[key][1](alt) || /[฀-๿]{2}/.test(alt)) text = alt;

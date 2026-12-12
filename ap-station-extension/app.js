@@ -11,7 +11,8 @@
     at_delivery: 'รอลงงาน',
     pending_delivery_entry: 'รอบันทึกเว็บลูกค้า',
     done: 'บันทึกเว็บลูกค้าแล้ว',
-    queued: 'รอคิวรอบก่อน'          // Tracking SGL: รอบที่ยังไม่ถึงคิว GPS ยังไม่ลงเวลา
+    queued: 'รอคิวรอบก่อน',         // Tracking SGL: รอบที่ยังไม่ถึงคิว GPS ยังไม่ลงเวลา
+    cancelled: 'ยกเลิกงาน'          // ผู้ใช้ตั้งเอง: GPS เลิกติดตาม ไม่เลื่อนสถานะต่อ
   };
   // ตัวเลือกในหน้าแก้ไข ต้องแยกให้ชัดเพราะป้ายซ้ำกันได้
   const EDIT_STATUS = {
@@ -22,7 +23,8 @@
     at_delivery: 'รอลงงาน (อยู่ในจุดส่ง)',
     pending_delivery_entry: STATUS.pending_delivery_entry,
     done: STATUS.done,
-    queued: STATUS.queued + ' (Tracking SGL)'
+    queued: STATUS.queued + ' (Tracking SGL)',
+    cancelled: STATUS.cancelled + ' (GPS เลิกติดตาม)'
   };
   const statusLabel = (s) => STATUS[s] || s;
 
@@ -269,6 +271,15 @@
     // เปลี่ยนสถานีขณะสถานะ "อยู่ที่จุดนั้น": รถยังไม่ได้เข้าสถานีใหม่ ถ้าคงไว้ GPS จะลง "ออก" ทันที → ถอยไปรอเข้าสถานีใหม่
     if (status === t.status && change.del && status === 'at_delivery') status = 'pending_pickup_entry';
     if (status === t.status && change.pick && status === 'at_pickup') status = 'waiting_pickup';
+    // กรอกเวลาเองแล้วแต่ไม่ได้เปลี่ยนสถานะ → เลื่อนสถานะตามเวลาล่าสุดที่กรอก (เดินหน้าอย่างเดียว) ไม่งั้นเที่ยวนี้ยังเป็น "รอขึ้นงาน"
+    // ค้างหัวคิวของรถคันนั้น รอบถัดไปไม่เริ่มบันทึก และ GPS จะจับซ้ำทับเวลาที่กรอก · แถวขึ้นค้าง นับเฉพาะ "ออกจุดส่ง" (เวลารับเป็นของวันก่อน)
+    if (status === t.status && !reset && !routeChanged && !plateChanged) {
+      const has = (type) => kept.some((e) => e.type === type);
+      const carry = !!(sglRow && Sgl.isCarry(sglRow));
+      const derived = has('del_out') ? 'pending_delivery_entry' : carry ? '' : has('del_in') ? 'at_delivery' : has('pick_out') ? 'pending_pickup_entry' : has('pick_in') ? 'at_pickup' : '';
+      const RANK = { queued: 0, waiting_pickup: 0, at_pickup: 1, pending_pickup_entry: 2, waiting_delivery: 2, at_delivery: 3, pending_delivery_entry: 4, done: 5 };
+      if (derived && (RANK[derived] || 0) > (RANK[status] || 0)) status = derived;
+    }
     t.status = status;
     if (routeChanged) {
       t.pickupStationId = newPickup; t.deliveryStationId = newDelivery;
@@ -1026,7 +1037,7 @@
     out.textContent = 'กำลังเชื่อมต่อ...';
     raw.classList.add('hidden');
     try {
-      const plate = $('gps-test-plate').value.trim() || (db.trips.find((t) => t.status !== 'done') || {}).plate;
+      const plate = $('gps-test-plate').value.trim() || (db.trips.find((t) => t.status !== 'done' && t.status !== 'cancelled') || {}).plate;
       if (!plate) { await Gps.login(readGpsForm(db.settings)); out.textContent = '✓ ล็อกอินด้วย Token สำเร็จ (ใส่ทะเบียนทดสอบเพื่อลองดึงพิกัดต่อ)'; return; }
       const { records, raw: text, errors } = await Gps.fetchPositions(readGpsForm(db.settings), [plate]);
       const r = records[0];
@@ -1379,7 +1390,11 @@
         return { idx: ids, total, status: total === Booking.CAP ? 'full' : total > Booking.CAP ? 'over' : 'partial' };
       });
       const free = data.filter((i) => !d.rows[i].grp);
-      const auto = Booking.groupTrucks(free.map((i) => d.rows[i])).map((t) => ({ ...t, idx: t.idx.map((k) => free[k]) }));
+      // จัดคันแยกตามเส้นทาง (หลายภาพคนละเส้นทางห้ามปนคันเดียวกัน) · แถวที่ยังไม่มีเส้นทางรวมกับกลุ่มแรก
+      const first = (free.map((i) => d.rows[i]).find((r) => r.route) || {}).route || '';
+      const byRoute = new Map();
+      free.forEach((i) => { const k = d.rows[i].route || first; if (!byRoute.has(k)) byRoute.set(k, []); byRoute.get(k).push(i); });
+      const auto = [...byRoute.values()].flatMap((ids) => Booking.groupTrucks(ids.map((i) => d.rows[i])).map((t) => ({ ...t, idx: t.idx.map((k) => ids[k]) })));
       [...[...kept, ...auto.filter((t) => !t.rest)].sort((a, b) => a.idx[0] - b.idx[0]), ...auto.filter((t) => t.rest)]
         .forEach((t) => { t.owner = o; trucks.push(t); });
       idxs.filter((i) => d.rows[i].plan).forEach((i) => trucks.push({ idx: [i], total: 0, status: 'plan', owner: o }));
@@ -1816,7 +1831,9 @@
       else if (!rt) status = 'noroute';
       else if (!rows.length) status = planTrip ? 'done' : 'okplan';   // ไม่มี HAWB ก็ส่งได้ (GPS ต้องการแค่ทะเบียน + เส้นทาง)
       else status = fresh.length ? 'ok' : 'done';
-      return { gi: t.gi, idx: t.idx, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status };
+      // ข้ามเพราะมีอยู่แล้ว → บอกว่าเที่ยวเดิมอยู่วันไหน (หน้าเที่ยวงานแสดงทีละวัน จึงหาไม่เจอถ้าไม่บอก)
+      const found = status === 'done' ? [...new Set((rows.length ? rows.map((r) => exist.get(r.hawb)) : [planTrip]).filter(Boolean))] : [];
+      return { gi: t.gi, idx: t.idx, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status, found };
     });
   }
   const SEND_LABEL = {
@@ -1841,7 +1858,7 @@
         ? `<label>เส้นทางเริ่มต้น (ใช้กับคันที่ยังไม่ได้เลือกเส้นทางในตาราง) <select id="bk-send-route"><option value="">— ไม่ระบุ (ข้ามคันที่ไม่มีเส้นทาง) —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === defRoute ? ' selected' : ''}>${esc(rtLabel(r))}</option>`).join('')}</select></label>`
         : '<div class="notice warn">ยังไม่มีเส้นทางที่ตั้งสถานีครบ — ไปเพิ่มที่แท็บ "เส้นทาง" ก่อน</div>'}
       <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>คัน</th><th>ทะเบียน</th><th>คนขับ</th><th>งานคุณ</th><th>เส้นทาง (รับ → ส่ง)</th><th>HAWB (ใหม่/ทั้งหมด)</th><th>สถานะ</th></tr></thead><tbody>
-        ${plan.map((p, n) => `<tr><td class="num">${n + 1}</td><td><b>${esc(p.plate || '-')}</b></td><td>${esc(p.driver || '-')}</td><td>${esc(p.owner || '-')}</td><td class="${p.rt ? '' : 'muted'}">${p.rt ? esc(stName(p.rt.pickupStationId) + ' → ' + stName(p.rt.deliveryStationId)) : '-'}</td><td>${p.fresh.length}/${p.rows.length}</td><td class="${SEND_READY(p) ? '' : 'muted'}">${SEND_READY(p) ? '✅ ' : '⏭ '}${SEND_LABEL[p.status]}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีรายการ</td></tr>'}
+        ${plan.map((p, n) => `<tr><td class="num">${n + 1}</td><td><b>${esc(p.plate || '-')}</b></td><td>${esc(p.driver || '-')}</td><td>${esc(p.owner || '-')}</td><td class="${p.rt ? '' : 'muted'}">${p.rt ? esc(stName(p.rt.pickupStationId) + ' → ' + stName(p.rt.deliveryStationId)) : '-'}</td><td>${p.fresh.length}/${p.rows.length}</td><td class="${SEND_READY(p) ? '' : 'muted'}">${SEND_READY(p) ? '✅ ' : '⏭ '}${SEND_LABEL[p.status]}${p.found.map((x) => `<div>เที่ยววันที่ <b>${esc(thDate(x.date))}</b> · ${esc(x.plate)} · ${esc(statusLabel(x.status))} <button class="btn small" data-goto="${esc(x.date)}">ดูเที่ยว</button></div>`).join('')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีรายการ</td></tr>'}
       </tbody></table></div>
       <div class="confirm-bar" style="margin-top:8px">
         <button class="btn primary" id="bk-send-go"${ready.length ? '' : ' disabled'}>ส่ง ${ready.length} เที่ยวไป Tracking</button>
@@ -1851,6 +1868,10 @@
     const sel = $('bk-send-route');
     if (sel) sel.addEventListener('change', () => { db.bkConfig.lastRouteId = sel.value || db.bkConfig.lastRouteId; bkSaveCfg(); renderBkSend(); });
     $('bk-send-cancel').addEventListener('click', () => { bkSendOpen = false; renderBkSend(); });
+    box.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
+      $('trips-date').value = b.dataset.goto; statusFilter = '';
+      showTab('trips');
+    }));
     $('bk-send-go').addEventListener('click', bkSendCommit);
   }
 
@@ -1944,6 +1965,22 @@
     return count;
   }
 
+  // คันในภาพที่ยังไม่มี PACKING NO./HAWB → "รถแผน" (แถวเปล่ารอเลข) พร้อมทะเบียน/คนขับที่พบในฐานข้อมูล
+  // มีรถแผนของคันนั้นอยู่แล้ว (เช่นนำเข้าภาพเดิมซ้ำ) → ใช้คันเดิม ไม่เพิ่มซ้ำ
+  function bkImageIdleTrucks(extra, planRows, used, owner, route) {
+    const plates = bkPlateChoices();
+    return extra.map((seen) => {
+      const plate = Booking.matchPlate(seen.plate, plates);
+      const drv = Booking.matchDriver(seen.name, db.bkDrivers);
+      const ph = (plate && planRows.find((p) => !used.has(p) && p.plate === plate)) || planRows.find((p) => !used.has(p) && !p.plate) || null;
+      if (ph) used.add(ph);
+      const row = { hawb: '', packing: '', ctn: null, owner, plan: true, tid: (ph && ph.tid) || uid('pt'), route, plate: (ph && ph.plate) || plate, driverId: (ph && ph.driverId) || (drv ? drv.id : ''), seal: (ph && ph.seal) || '', flags: {}, orig: {} };
+      row.imgPlate = row.plate ? '' : String(seen.plate || '').trim();
+      row.imgDriver = row.driverId ? '' : String(seen.name || '').trim();
+      return row;
+    });
+  }
+
   async function bkImport(file) {
     if (!file || !/^image\//.test(file.type)) return toast('เลือกไฟล์ภาพ (PNG / JPG)', true);
     const prog = $('bk-progress'), drop = $('bk-drop'), owner = $('bk-imp-owner').value;
@@ -1961,13 +1998,15 @@
     drop.classList.add('busy');
     try {
       const res = await Ocr.recognizeFile(file, (m) => { prog.textContent = m; });
-      if (!res.rows.length) { prog.textContent = 'ไม่พบแถวข้อมูล HAWB ในภาพ — ตรวจว่าภาพเห็นหัวตารางและตัวเลขชัดเจน'; return toast('อ่านภาพไม่พบแถวข้อมูล', true); }
+      const extra = (res.trucks && res.trucks.extra) || [];   // คันในภาพที่ยังไม่มี HAWB
+      if (!res.rows.length && !extra.length) { prog.textContent = 'ไม่พบแถวข้อมูล HAWB ในภาพ — ตรวจว่าภาพเห็นหัวตารางและตัวเลขชัดเจน'; return toast('อ่านภาพไม่พบแถวข้อมูล', true); }
       const d = bkDraft();
       d.rows.forEach((r) => { if (r.owner == null) r.owner = d.owner || ''; });
       const planRows = d.rows.filter((r) => r.owner === owner && r.plan);   // รถแผนของงานคุณนี้ที่ยังรอ HAWB
-      const mine = d.rows.filter((r) => r.owner === owner && !r.plan).length;
-      // นำเข้างานคุณเดิมซ้ำ = แทนที่เฉพาะของงานคุณนั้น งานคุณอื่นในวันเดียวกันไม่ถูกแตะ (รถแผนที่ยังว่างยังอยู่)
-      if (mine && !confirm(`${owner} มีรายการของวันที่ ${thDate(bkDate)} อยู่แล้ว ${mine} แถว — แทนที่ด้วยภาพนี้ (${res.rows.length} แถว)?\n(งานคุณอื่นในวันเดียวกันไม่ถูกแตะ)`)) { prog.textContent = 'ยกเลิกการนำเข้า'; return; }
+      // ลูกค้าส่งหลายตารางต่อวัน: ภาพใหม่ "ต่อท้าย" ของเดิม · แทนที่เฉพาะแถวที่ HAWB หรือ PACKING NO. ซ้ำกับภาพนี้ (นำเข้าภาพเดิมซ้ำ)
+      const seenHawb = new Set(res.rows.map((r) => r.hawb).filter(Boolean)), seenPack = new Set(res.rows.map((r) => r.packing).filter(Boolean));
+      const dup = new Set(d.rows.filter((r) => r.owner === owner && !r.plan && (seenHawb.has(r.hawb) || seenPack.has(r.packing))));
+      if (dup.size && !confirm(`${owner} วันที่ ${thDate(bkDate)} มี HAWB/Packing ซ้ำกับภาพนี้ ${dup.size} แถว (${[...dup].slice(0, 3).map((r) => r.hawb || r.packing).join(', ')}${dup.size > 3 ? ' …' : ''})\n\nตกลง = แทนที่แถวที่ซ้ำด้วยข้อมูลจากภาพนี้ (แถวอื่นยังอยู่)\nยกเลิก = ไม่นำเข้าภาพนี้`)) { prog.textContent = 'ยกเลิกการนำเข้า'; return; }
       const newRows = res.rows.map((r) => ({ hawb: r.hawb, packing: r.packing, ctn: r.ctn, owner, plate: '', driverId: '', seal: '', route, routeAuto: true, tid: '', flags: r.flags, orig: r.orig }));
       const used = new Set();
       const fit = planRows.filter((ph) => !ph.route || ph.route === route);   // รถแผนของเส้นทางอื่นยังรอ HAWB ของเส้นทางนั้น
@@ -1981,7 +2020,8 @@
         used.add(ph);
       });
       const matched = used.size;
-      d.rows = d.rows.filter((r) => r.owner !== owner).concat(newRows, planRows.filter((ph) => !used.has(ph)));
+      const idle = bkImageIdleTrucks(extra, fit, used, owner, route);
+      d.rows = d.rows.filter((r) => !dup.has(r) && !(r.owner === owner && r.plan)).concat(newRows, idle, planRows.filter((ph) => !used.has(ph)));
       bkOwnerFilter = owner;   // แสดงงานคุณที่เพิ่งนำเข้าให้ตรวจ (เปลี่ยนเป็น "ทั้งหมด" ได้ที่ตัวกรอง)
       if (bkImageUrl) URL.revokeObjectURL(bkImageUrl);
       bkImageUrl = URL.createObjectURL(file);
@@ -1990,7 +2030,7 @@
       const info = found ? ` · จัดคันตามภาพ ${found.trucks} คัน · พบในฐานข้อมูล: ทะเบียน ${found.plates}/${found.trucks} คนขับ ${found.drivers}/${found.trucks} (ช่องว่าง = ไม่พบ ใส่เอง)`
         : res.truckError ? ` · อ่านทะเบียน/คนขับจากภาพไม่ได้ (${res.truckError}) ใส่เอง` : '';
       const noHeader = res.hasHeader ? '' : ' · ⚠ ไม่พบหัวตาราง จึงเดาคอลัมน์ — ตรวจว่า HAWB กับ PACKING NO. ไม่สลับกัน';
-      prog.textContent = `${owner}: อ่านได้ ${res.rows.length} แถว${info}${noHeader}${matched ? ` · เติมเข้ารถแผน ${matched} คัน` : ''}${bad ? ` · มี ${bad} ช่องที่ต้องตรวจกับภาพ (ไฮไลต์สี)` : ' · ไม่พบช่องน่าสงสัย แต่ยังควรตรวจกับภาพต้นฉบับ'}`;
+      prog.textContent = `${owner}: อ่านได้ ${res.rows.length} แถว${idle.length ? ` + ${idle.length} คันที่ยังไม่มี HAWB (เพิ่มเป็นรถแผน)` : ''}${info}${noHeader}${matched ? ` · เติมเข้ารถแผน ${matched} คัน` : ''}${bad ? ` · มี ${bad} ช่องที่ต้องตรวจกับภาพ (ไฮไลต์สี)` : ' · ไม่พบช่องน่าสงสัย แต่ยังควรตรวจกับภาพต้นฉบับ'}`;
       $('bk-imp-route').value = '';   // ภาพถัดไปต้องเลือกเส้นทางใหม่
       renderBooking();
       toast(`นำเข้า ${res.rows.length} แถว (${owner})`);

@@ -139,6 +139,7 @@ details.skipped summary { cursor: pointer; color: var(--ink-2); }
 .status.at_pickup { background: #e7f1f3; color: var(--brand); }
 .status.at_delivery { background: #fff3e0; color: #b04a00; }
 .status.pending_delivery_entry { background: #fde8e8; color: #b3261e; }
+.status.cancelled { background: #eceff1; color: #607d8b; text-decoration: line-through; }
 .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #eef2f3; color: var(--ink-2); }
 .tag.ok { background: #e8f5e9; color: var(--ok); }
 .tag.miss { background: var(--warn-bg); color: var(--warn); }
