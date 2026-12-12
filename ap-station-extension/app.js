@@ -213,7 +213,40 @@
       const ev = (t.events || []).find((e) => e.type === type);
       $('edit-' + type).value = toLocalInput(ev && ev.at);
     }
+    editHawbs = (t.hawbs || []).map((h) => ({ ...h }));   // ค่าตอนเปิดกล่อง ใช้เทียบว่าแก้อะไรไป
+    $('edit-hawbs').innerHTML = '';
+    editHawbs.forEach((h, i) => addHawbRow(h, i));
     $('edit-dlg').showModal();
+  }
+  let editHawbs = [];
+  function addHawbRow(h, i) {
+    const row = document.createElement('div');
+    row.className = 'edit-hawb';
+    if (i != null) row.dataset.i = i;
+    row.innerHTML = `<input type="text" class="eh-hawb mono" placeholder="HAWB" value="${esc(h.hawb || '')}"><input type="text" class="eh-pack mono" placeholder="Packing No." value="${esc(h.packingNo || '')}"><input type="text" class="eh-total" placeholder="CTN" value="${esc(h.total == null ? '' : String(h.total))}"><button type="button" class="btn small" title="ลบ HAWB นี้">✕</button>`;
+    row.querySelector('button').addEventListener('click', () => row.remove());
+    $('edit-hawbs').appendChild(row);
+    return row;
+  }
+  $('edit-hawb-add').addEventListener('click', () => addHawbRow({}).querySelector('input').focus());
+  // อ่านช่อง HAWB ในกล่องแก้ไข → { items, renamed: [[เลขเดิม, เลขใหม่]], changed, error }
+  function readHawbRows() {
+    const items = [], renamed = [];
+    let error = '';
+    $('edit-hawbs').querySelectorAll('.edit-hawb').forEach((row) => {
+      const val = (c) => row.querySelector(c).value.trim();
+      const hawb = val('.eh-hawb').replace(/\s+/g, ''), packingNo = val('.eh-pack'), total = val('.eh-total');
+      const old = row.dataset.i == null ? null : editHawbs[Number(row.dataset.i)];
+      if (!hawb) { if (packingNo || total) error = 'ใส่เลข HAWB ให้ครบ (หรือกด ✕ เพื่อลบแถว)'; return; }
+      items.push({ ...(old || {}), hawb, packingNo, total });
+      if (old && old.hawb !== hawb) renamed.push([old.hawb, hawb]);
+    });
+    const sig = (list) => JSON.stringify(list.map((h) => [h.hawb, h.packingNo || '', String(h.total == null ? '' : h.total)]));
+    const changed = sig(items) !== sig(editHawbs);
+    // ห้ามเฉพาะการแก้ที่ทำให้ซ้ำ "เพิ่มขึ้น" — เที่ยวที่มีเลขซ้ำอยู่ก่อนแล้วต้องแก้ทีละตัวได้
+    const count = (list, v) => list.filter((h) => h.hawb === v).length;
+    if (!error && items.some((h) => count(items, h.hawb) > Math.max(1, count(editHawbs, h.hawb)))) error = 'มีเลข HAWB ซ้ำกันในเที่ยวนี้';
+    return { items, renamed, changed, error };
   }
   $('edit-cancel').addEventListener('click', () => $('edit-dlg').close());
   $('edit-save').addEventListener('click', async () => {
@@ -224,6 +257,13 @@
       const v = $('edit-' + type).value;
       if (v && !(Date.parse(v) > 0)) return toast('รูปแบบเวลาไม่ถูกต้อง', true);
       times[type] = v ? new Date(v).toISOString() : '';
+    }
+    const hw = readHawbRows();
+    if (hw.error) return toast(hw.error, true);
+    if (hw.changed) {
+      const before = new Set(editHawbs.map((h) => h.hawb));
+      const elsewhere = hw.items.filter((h) => !before.has(h.hawb) && db.trips.some((x) => x !== t && x.hawbs.some((o) => o.hawb === h.hawb)));
+      if (elsewhere.length && !confirm(`HAWB ${elsewhere.map((h) => h.hawb).join(', ')} มีอยู่ในเที่ยวอื่นแล้ว — บันทึกต่อไหม?`)) return;
     }
     // ทะเบียน/คนขับ
     let plate = $('edit-plate').value.trim();
@@ -293,6 +333,17 @@
     if ((plateChanged || routeChanged) && t.sgl && t.status === 'waiting_pickup') t.status = 'queued';   // ให้จัดคิวรอบใหม่
     if (driverChanged) { t.driver = driver; t.manualDriver = true; }
     const keys = ['trips'];
+    if (hw.changed) {
+      // แก้เลขในตารางจองของวันนั้นด้วย (คันเดียวกัน) ไม่งั้นกดส่ง Tracking อีกครั้ง เลขผิดเดิมจะถูกเติมกลับเข้าเที่ยว
+      const rows = ((db.bookings || {})[t.date] || {}).rows || [];
+      const done = new Set();
+      hw.renamed.forEach(([from, to]) => {
+        const r = rows.find((x) => !done.has(x) && x.hawb === from && bkNorm(x.plate) === bkNorm(t.plate));
+        if (r) { r.hawb = to; r.flags = { ...(r.flags || {}), hawb: 'ok' }; done.add(r); }
+      });
+      if (done.size) keys.push('bookings');
+      t.hawbs = hw.items;
+    }
     if (sglRow && (plateChanged || routeChanged || sglDriverId !== null)) {   // แบบฟอร์ม Tracking SGL ต้องตรงกัน
       if (change.pick) sglRow.from = stName(newPickup);
       if (change.del) sglRow.to = stName(newDelivery);
@@ -454,7 +505,7 @@
         <td><b>${esc(t.plate)}</b><div class="muted">${esc(t.driver)}</div></td>
         <td class="station-pair"><span class="pk">${esc(pk ? pk.name : '?')}</span>${poly(pk)}<br>→ <span class="dl">${esc(dl ? dl.name : '?')}</span>${poly(dl)}<br><button class="linklike route-edit" data-route="${esc(t.key)}">✎ แก้เส้นทาง</button></td>
         <td>${t.hawbs.length ? `<b>${t.hawbs.length}</b> HAWB <button class="btn small" data-copy="${esc(t.key)}">คัดลอก</button>` : '<span class="muted">ยังไม่มี HAWB</span>'}
-          <div class="hawb-list mono">${t.hawbs.map((h) => esc(h.hawb)).join(' ')}</div></td>
+          <div class="hawb-list mono">${t.hawbs.map((h) => esc(h.hawb)).join(' ')}</div><button class="linklike route-edit" data-hawb="${esc(t.key)}">✎ แก้ HAWB</button></td>
         <td><span class="status ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
         <td class="manual">${gpsTimes(t)}</td>
         <td class="manual">${waitingCell(t, 'pick')}</td>
@@ -493,6 +544,10 @@
       renderTrips();
     }));
     $('trips-body').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEdit(b.dataset.edit)));
+    $('trips-body').querySelectorAll('[data-hawb]').forEach((b) => b.addEventListener('click', () => {
+      openEdit(b.dataset.hawb);
+      const box = $('edit-hawbs').querySelector('input') || $('edit-hawb-add'); box.scrollIntoView({ block: 'center' }); box.focus();
+    }));
     $('trips-body').querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => { openEdit(b.dataset.route); $('edit-route').focus(); }));
     $('trips-body').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
       const t = db.trips.find((x) => x.key === b.dataset.del);
@@ -1817,6 +1872,7 @@
   // ----- ส่งแผนไป Tracking (เหมือนนำเข้าไฟล์ Truck Detail: ดูตัวอย่าง → ยืนยัน → สร้างเที่ยวงานให้ GPS ติดตาม) -----
   // ส่งเฉพาะ ทะเบียน · ชื่อคนขับ · HAWB/Packing/CTN · งานคุณ — ไม่ส่งเบอร์โทร/เลขบัตรประชาชน (เที่ยวงานซิงก์ขึ้นคลาวด์ร่วมกับทีม)
   let bkSendOpen = false;
+  const bkAgain = new Set();   // คันที่ผู้ใช้สั่งให้ส่งของวันนี้อีกครั้ง แม้ HAWB มีในเที่ยวของวันอื่นแล้ว (เช่นของค้างวิ่งต่อ)
   // defRoute = เส้นทางเริ่มต้นจากกล่องส่ง (ใช้กับคันที่ยังไม่ได้ตั้งเส้นทางในตาราง) · ไม่เดาเส้นทางให้: คันที่ไม่มีเส้นทางจะถูกข้าม
   function bkSendPlan(defRoute) {
     const d = bkDraft(), exist = existingHawbs();
@@ -1832,15 +1888,20 @@
       else if (!rows.length) status = planTrip ? 'done' : 'okplan';   // ไม่มี HAWB ก็ส่งได้ (GPS ต้องการแค่ทะเบียน + เส้นทาง)
       else status = fresh.length ? 'ok' : 'done';
       // ข้ามเพราะมีอยู่แล้ว → บอกว่าเที่ยวเดิมอยู่วันไหน (หน้าเที่ยวงานแสดงทีละวัน จึงหาไม่เจอถ้าไม่บอก)
-      const found = status === 'done' ? [...new Set((rows.length ? rows.map((r) => exist.get(r.hawb)) : [planTrip]).filter(Boolean))] : [];
-      return { gi: t.gi, idx: t.idx, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status, found };
+      const mine = new Set(rows.map((r) => r.hawb));
+      const found = status !== 'done' ? [] : rows.length ? db.trips.filter((x) => x.hawbs.some((h) => mine.has(h.hawb))) : [planTrip].filter(Boolean);
+      // ส่งซ้ำได้เฉพาะเมื่อเที่ยวเดิมเป็นของวันอื่นทั้งหมด (วันเดียวกันมีแล้ว = ซ้ำจริง)
+      const againKey = `${bkDate}|${t.plate}|${[...mine].sort().join(',')}`;
+      const canAgain = status === 'done' && rows.length > 0 && found.every((x) => x.date !== bkDate);
+      if (canAgain && bkAgain.has(againKey)) status = 'again';
+      return { gi: t.gi, idx: t.idx, tid: t.tid, owner: t.owner, plate: t.plate, driver: drv ? drv.name : '', rt, rows, fresh, planTrip, status, found, againKey, canAgain };
     });
   }
   const SEND_LABEL = {
     ok: 'พร้อมส่ง', okplan: 'พร้อมส่ง — GPS เริ่มจับเวลาเข้า-ออกสถานีได้เลย', noplate: 'ยังไม่เลือกทะเบียน — ข้าม',
-    noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม'
+    noroute: 'ยังไม่เลือกเส้นทาง — ข้าม', done: 'อยู่ใน Tracking แล้ว — ข้าม', again: 'พร้อมส่ง (HAWB ซ้ำกับวันอื่น)'
   };
-  const SEND_READY = (p) => p.status === 'ok' || p.status === 'okplan';
+  const SEND_READY = (p) => p.status === 'ok' || p.status === 'okplan' || p.status === 'again';
 
   function renderBkSend() {
     const box = $('bk-send-box');
@@ -1858,7 +1919,7 @@
         ? `<label>เส้นทางเริ่มต้น (ใช้กับคันที่ยังไม่ได้เลือกเส้นทางในตาราง) <select id="bk-send-route"><option value="">— ไม่ระบุ (ข้ามคันที่ไม่มีเส้นทาง) —</option>${routes.map((r) => `<option value="${esc(r.id)}"${r.id === defRoute ? ' selected' : ''}>${esc(rtLabel(r))}</option>`).join('')}</select></label>`
         : '<div class="notice warn">ยังไม่มีเส้นทางที่ตั้งสถานีครบ — ไปเพิ่มที่แท็บ "เส้นทาง" ก่อน</div>'}
       <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>คัน</th><th>ทะเบียน</th><th>คนขับ</th><th>งานคุณ</th><th>เส้นทาง (รับ → ส่ง)</th><th>HAWB (ใหม่/ทั้งหมด)</th><th>สถานะ</th></tr></thead><tbody>
-        ${plan.map((p, n) => `<tr><td class="num">${n + 1}</td><td><b>${esc(p.plate || '-')}</b></td><td>${esc(p.driver || '-')}</td><td>${esc(p.owner || '-')}</td><td class="${p.rt ? '' : 'muted'}">${p.rt ? esc(stName(p.rt.pickupStationId) + ' → ' + stName(p.rt.deliveryStationId)) : '-'}</td><td>${p.fresh.length}/${p.rows.length}</td><td class="${SEND_READY(p) ? '' : 'muted'}">${SEND_READY(p) ? '✅ ' : '⏭ '}${SEND_LABEL[p.status]}${p.found.map((x) => `<div>เที่ยววันที่ <b>${esc(thDate(x.date))}</b> · ${esc(x.plate)} · ${esc(statusLabel(x.status))} <button class="btn small" data-goto="${esc(x.date)}">ดูเที่ยว</button></div>`).join('')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีรายการ</td></tr>'}
+        ${plan.map((p, n) => `<tr><td class="num">${n + 1}</td><td><b>${esc(p.plate || '-')}</b></td><td>${esc(p.driver || '-')}</td><td>${esc(p.owner || '-')}</td><td class="${p.rt ? '' : 'muted'}">${p.rt ? esc(stName(p.rt.pickupStationId) + ' → ' + stName(p.rt.deliveryStationId)) : '-'}</td><td>${p.fresh.length}/${p.rows.length}</td><td class="${SEND_READY(p) ? '' : 'muted'}">${SEND_READY(p) ? '✅ ' : '⏭ '}${SEND_LABEL[p.status]}${p.found.map((x) => `<div>เที่ยววันที่ <b>${esc(thDate(x.date))}</b> · ${esc(x.plate)} · ${esc(statusLabel(x.status))} <button class="btn small" data-goto="${esc(x.date)}">ดูเที่ยว</button></div>`).join('')}${p.canAgain ? `<button class="btn small" data-again="${n}">${p.status === 'again' ? 'ไม่ส่งซ้ำ' : `ส่งเป็นเที่ยววันที่ ${esc(thDate(bkDate))} ด้วย`}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีรายการ</td></tr>'}
       </tbody></table></div>
       <div class="confirm-bar" style="margin-top:8px">
         <button class="btn primary" id="bk-send-go"${ready.length ? '' : ' disabled'}>ส่ง ${ready.length} เที่ยวไป Tracking</button>
@@ -1868,6 +1929,11 @@
     const sel = $('bk-send-route');
     if (sel) sel.addEventListener('change', () => { db.bkConfig.lastRouteId = sel.value || db.bkConfig.lastRouteId; bkSaveCfg(); renderBkSend(); });
     $('bk-send-cancel').addEventListener('click', () => { bkSendOpen = false; renderBkSend(); });
+    box.querySelectorAll('[data-again]').forEach((b) => b.addEventListener('click', () => {
+      const k = plan[Number(b.dataset.again)].againKey;
+      if (!bkAgain.delete(k)) bkAgain.add(k);
+      renderBkSend();
+    }));
     box.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
       $('trips-date').value = b.dataset.goto; statusFilter = '';
       showTab('trips');
@@ -1883,7 +1949,7 @@
     let added = 0, addedHawb = 0, waiting = 0;
     for (const p of ready) {
       const rt = p.rt;
-      const hawbs = p.fresh.filter((r) => !exist.has(r.hawb));   // กันกรณี HAWB ซ้ำข้ามคันในการส่งครั้งเดียวกัน
+      const hawbs = p.status === 'again' ? p.rows : p.fresh.filter((r) => !exist.has(r.hawb));   // กันกรณี HAWB ซ้ำข้ามคันในการส่งครั้งเดียวกัน
       if (!hawbs.length && p.status !== 'okplan') continue;
       // คันที่ยังไม่มี HAWB ให้รหัสคงที่ (tid) เก็บไว้ที่แถวของคัน เพื่อให้ส่งซ้ำไม่สร้างเที่ยวซ้ำ และเติม HAWB ทีหลังเข้าเที่ยวเดิมได้
       if (!p.rows.length && !p.tid) {
@@ -1894,7 +1960,7 @@
       // รถที่มีรหัส tid คงที่ → ส่งซ้ำ/ส่ง HAWB เพิ่มทีหลังแล้วต่อเข้าเที่ยวเดิม ไม่สร้างเที่ยวใหม่
       const key = p.tid ? `${bkDate}|${p.plate}|p${p.tid}` : `${bkDate}|${p.plate}|b${p.gi + 1}`;
       const items = hawbs.map((r) => ({ hawb: r.hawb, packingNo: r.packing || '', total: r.ctn == null ? '' : String(r.ctn) }));
-      const prev = (p.tid && db.trips.find((x) => x.planTid === p.tid)) || db.trips.find((x) => x.key === key);
+      const prev = (p.tid && db.trips.find((x) => x.planTid === p.tid && x.date === bkDate)) || db.trips.find((x) => x.key === key);
       if (prev) {
         prev.hawbs.push(...items);
         if (!(prev.events || []).length) {   // ยังไม่มีเวลาจาก GPS: แก้ทะเบียน/คนขับ/เส้นทางตามแผนล่าสุดได้
@@ -1915,6 +1981,7 @@
       addedHawb += hawbs.length;
     }
     await persist(['trips', 'bookings', 'bkConfig']);
+    bkAgain.clear();
     bkSendOpen = false;
     renderBkSend(); renderBooking();
     $('trips-date').value = bkDate;
