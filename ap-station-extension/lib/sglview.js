@@ -21,7 +21,11 @@
     const sglTrucks = () => db().sglMaster.filter((x) => x.type === 'truck');
     const driverOf = (id) => (id ? sglDrivers().find((x) => x.id === id) || db().bkDrivers.find((x) => x.id === id) || null : null);
     function driverChoices() {
-      const list = sglDrivers().filter((x) => x.name);
+      const seen = new Set();   // คนเดียวกันที่บันทึกซ้ำ (ชื่อ+เบอร์ตรงกัน) นับเป็นรายการเดียว
+      const list = sglDrivers().filter((x) => {
+        const k = x.name + '|' + String(x.phone || '').replace(/\D/g, '');
+        return !!x.name && !seen.has(k) && !!seen.add(k);
+      });
       const count = {};
       list.forEach((x) => (count[x.name] = (count[x.name] || 0) + 1));
       return list.sort((a, b) => a.name.localeCompare(b.name, 'th')).map((x, i) => ({ id: x.id, label: count[x.name] > 1 ? `${x.name} · ${x.phone ? Sgl.fmtPhone(x.phone) : '#' + (i + 1)}` : x.name }));
@@ -214,7 +218,7 @@
           ${place('to')}<td>${plan(r, 'planDel')}</td><td>${act(r, a, 'delIn')}</td><td>${act(r, a, 'delOut')}</td>
           <td>${inp(r, 'type', 'sgl-type')}</td>
           <td><input class="bk-combo sgl-plate" list="sgl-plate-list" data-sgl-plate="${esc(r.id)}" value="${esc(r.plate)}" placeholder="ทะเบียน…" autocomplete="off"></td>
-          <td><input class="bk-combo sgl-driver" list="sgl-driver-list" data-sgl-driver="${esc(r.id)}" value="${esc((choices.find((x) => x.id === r.driverId) || {}).label || (drv ? drv.name : ''))}" placeholder="คนขับ…" autocomplete="off"></td>
+          <td><input class="bk-combo sgl-driver" list="sgl-driver-list" data-sgl-driver="${esc(r.id)}" value="${esc(drv ? drv.name : '')}" placeholder="คนขับ…" autocomplete="off"></td>
           <td class="mono">${drv ? esc(Sgl.fmtPhone(drv.phone)) : ''}</td>
           <td><textarea class="sgl-in sgl-remark" rows="2" data-sgl="remark" data-id="${esc(r.id)}" title="${esc(r.remark || '')}">${esc(r.remark || '')}</textarea></td>
           <td><span class="sgl-state ${st.cls}">${esc(st.text)}</span>${t ? ` <button class="linklike" data-sgl-edit="${esc(t.key)}" title="แก้สถานะ/เวลาของเที่ยวนี้ (ใช้เมื่อ GPS พลาด ทำให้รอบถัดไปค้างคิว)">แก้</button>` : ''}</td>

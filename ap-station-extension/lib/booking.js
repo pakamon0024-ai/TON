@@ -23,6 +23,9 @@
   const packVal = (s) => (isDigitLike(s) ? digitsOf(s) : String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9\-_/]/g, ''));
   const isAlnumPack = (v) => /[A-Z]/.test(String(v || ''));
 
+  // วันที่ (12/11/2026) และขนาดกล่อง (100*80*128) มีเลขครบ 8 หลักได้ แต่ไม่ใช่ HAWB/Packing
+  const notRef = (t) => /^\D?0[689]\d[-\s]?\d{3}[-\s]?\d{4}\D?$|\d{1,2}\/\d{1,2}\/\d{2,4}|\d\s*[*×]\s*\d|\d\s*\([LWH]\)/i.test(t);
+  const isRefNum = (w) => !notRef(w.text) && isDigitLike(w.text) && digitsOf(w.text).length >= 8 && digitsOf(w.text).length <= 12;
   // lines = [{ words: [{ text, conf, x0, y0, x1, y1 }] }] (เรียงตามบรรทัดบนลงล่าง)
   function parseLines(lines) {
     // ชื่อหัวคอลัมน์ที่ลูกค้าใช้ต่างกัน: HAWB = WAYBILL_NUMBER · CTN = PALLET (ตัวเดียวกัน) · PACKING NO. = INV NO.
@@ -42,8 +45,19 @@
       // หัวคอลัมน์ที่ OCR แยกเป็น 2 คำ ("PACKING"+"NO." / "WAYBILL_"+"NUMBER") → ใช้กึ่งกลางของทั้งสองคำรวมกัน
       const nextOf = (w, re) => w && ws.find((x) => x !== w && re.test(x.text) && x.x0 >= w.x1 - 2 && x.x0 - w.x1 < Math.max(40, w.x1 - w.x0));
       const hNext = nextOf(h, /^(number|no\.?|#)$/i), pNext = nextOf(p, /^(no\.?|number)$/i);
-      if (h && c && p) {
-        cols = { hawb: hNext ? (h.x0 + hNext.x1) / 2 : cx(h), ctn: cx(c), packing: pNext ? (p.x0 + pNext.x1) / 2 : cx(p) };
+      let hx = h ? (hNext ? (h.x0 + hNext.x1) / 2 : cx(h)) : null, px = p ? (pNext ? (p.x0 + pNext.x1) / 2 : cx(p)) : null;
+      if (c && (hx == null) !== (px == null)) {
+        const known = hx == null ? px : hx, w0 = h || p, gap = Math.max(40, w0.x1 - w0.x0);
+        const xs = lines.slice(hdrIdx + 1).flatMap((l) => l.words).filter((w) => isRefNum(w) && Math.abs(cx(w) - known) > gap).map(cx);
+        // กลุ่มเลขที่อยู่ใกล้คอลัมน์ที่รู้ที่สุด = อีกคอลัมน์ (ตัดเลขคอลัมน์ไกล ๆ ทิ้ง)
+        const near = xs.sort((a, b) => Math.abs(a - known) - Math.abs(b - known))[0];
+        if (near != null) {
+          const group = xs.filter((x) => Math.abs(x - near) <= gap).sort((a, b) => a - b), mid = group[Math.floor(group.length / 2)];
+          if (hx == null) hx = mid; else px = mid;
+        }
+      }
+      if (c && hx != null && px != null) {
+        cols = { hawb: hx, ctn: cx(c), packing: px };
         // ขอบเขตแนวนอนของแต่ละคอลัมน์ = กึ่งกลางระหว่างหัวคอลัมน์ข้างเคียง (ไม่หยิบเลขจากคอลัมน์ข้างเคียง เช่น G.W. ที่อยู่ติดกับ CTN)
         const own = new Set([h, p, hNext, pNext].filter(Boolean));
         const centers = [...ws.filter((w) => !own.has(w)).map(cx), cols.hawb, cols.packing].sort((a, b) => a - b);
@@ -57,9 +71,7 @@
     const rows = [];
     for (let i = hdrIdx + 1; i < lines.length; i++) {
       const ws = lines[i].words;
-      // วันที่ (12/11/2026) และขนาดกล่อง (100*80*128) มีเลขครบ 8 หลักได้ แต่ไม่ใช่ HAWB/Packing
-      const notRef = (t) => /\d{1,2}\/\d{1,2}\/\d{2,4}|\d\s*[*×]\s*\d|\d\s*\([LWH]\)/i.test(t);
-      const longNum = (w) => !notRef(w.text) && isDigitLike(w.text) && digitsOf(w.text).length >= 8 && digitsOf(w.text).length <= 12;
+      const longNum = isRefNum;
       const smallNum = (w) => parseCtn(w.text) != null && String(w.text).replace(/[\[\]|()\s]/g, '').length <= 5;
       // เลขอ้างอิงที่เป็นตัวอักษรผสมตัวเลข เช่น INV NO. "MN60001TAF" (ต้องมีทั้งตัวอักษรและตัวเลข ไม่ใช่เลขล้วน)
       const alnumTok = (w) => { const t = String(w.text).replace(/[^A-Za-z0-9\-_/]/g, ''); return !notRef(w.text) && t.length >= 4 && t.length <= 25 && /\d/.test(t) && /[A-Za-z]/.test(t) && !isDigitLike(w.text); };
@@ -87,7 +99,22 @@
         flags: {}, orig: {}
       });
     }
+    if (!cols) orderByYear(rows);
     return { rows, hasHeader: !!cols, header: cols ? header : null };
+  }
+
+  const YEAR_REF = /^20[2-9]\d{7}$/;
+  function orderByYear(rows) {
+    // เส้นตารางมักถูกอ่านเป็น "1" นำหน้า (12026363759)
+    const clean = (v) => (/^120[2-9]\d{7}$/.test(v || '') ? v.slice(1) : v || '');
+    const count = (f) => rows.filter((r) => YEAR_REF.test(clean(r[f]))).length;
+    const inHawb = count('hawb'), inPack = count('packing');
+    if (!(inHawb > rows.length / 2 && inPack < inHawb)) return;
+    rows.forEach((r) => {
+      [r.hawb, r.packing] = [r.packing, clean(r.hawb)];
+      [r.conf.hawb, r.conf.packing] = [r.conf.packing, r.conf.hawb];
+      [r.box.hawb, r.box.packing] = [r.box.packing, r.box.hawb];
+    });
   }
 
   // ช่องไหนควรอ่านซ้ำ (ครอบตัดช่องเดียวแล้ว OCR เฉพาะตัวเลข): ความเชื่อมั่นต่ำหรือรูปแบบผิด
@@ -183,6 +210,11 @@
 
   // ติดธงเตือนแต่ละช่อง: ok / fixed (แก้จากลำดับ) / low (ไม่มั่นใจ) / bad (รูปแบบผิดหรือไม่พบ)
   function finalize(rows) {
+    // เส้นตารางหน้าเลขถูกอ่านเป็น "1" (12026363759) → ตัดออกเมื่อแถวส่วนใหญ่ยาว 10 หลัก
+    ['hawb', 'packing'].forEach((f) => {
+      if (modalLen(rows, f) !== 10) return;
+      rows.forEach((r) => { if (/^120[2-9]\d{7}$/.test(r[f] || '')) { r.orig[f] = r[f]; r[f] = r[f].slice(1); r.flags[f] = 'fixed'; } });
+    });
     ['hawb', 'packing'].forEach((f) => repairSequence(rows, f));
     repairAlnumLength(rows);
     rows.forEach((r) => {

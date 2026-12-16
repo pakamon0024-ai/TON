@@ -1452,11 +1452,18 @@
     const gps = bkGpsPlates().map((x) => x.plate);
     return [...new Set([...gps, ...(db.bkConfig.plates || [])])];
   }
-  // รายการคนขับ: ชื่อที่ซ้ำกันเติมเบอร์โทร/ลำดับต่อท้ายให้แยกออก
+  // รายการคนขับ: คนเดียวกันที่บันทึกซ้ำ (ชื่อ+เบอร์+เลขบัตรตรงกัน) นับเป็นรายการเดียว · ชื่อซ้ำแต่คนละคน เติมเบอร์โทร/ลำดับต่อท้ายให้แยกออก
+  // label ใช้ในรายการให้เลือกเท่านั้น ช่องในตารางแสดงแค่ชื่อ (เบอร์มีคอลัมน์ของตัวเอง)
   function bkDriverChoices() {
+    const digits = (s) => String(s || '').replace(/\D/g, ''), seen = new Set();
+    const list = db.bkDrivers.filter((x) => {
+      if (!x.name) return false;
+      const k = [bkNorm(x.name), digits(x.phone), digits(x.idCard)].join('|');
+      return !seen.has(k) && !!seen.add(k);
+    });
     const cnt = {};
-    db.bkDrivers.forEach((x) => { const k = bkNorm(x.name); cnt[k] = (cnt[k] || 0) + 1; });
-    return db.bkDrivers.filter((x) => x.name).map((x, i) => ({ id: x.id, label: cnt[bkNorm(x.name)] > 1 ? `${x.name} · ${x.phone || '#' + (i + 1)}` : x.name }));
+    list.forEach((x) => { const k = bkNorm(x.name); cnt[k] = (cnt[k] || 0) + 1; });
+    return list.map((x, i) => ({ id: x.id, label: cnt[bkNorm(x.name)] > 1 ? `${x.name} · ${x.phone || '#' + (i + 1)}` : x.name }));
   }
   // ข้อความที่พิมพ์ → ค่าในรายการ: ตรงทั้งคำ (ไม่สนช่องว่าง/ขีด/ตัวพิมพ์) หรือมีรายการเดียวที่มีข้อความนั้นอยู่ · ไม่พบ = undefined
   function bkResolve(text, items, labelOf) {
@@ -1564,7 +1571,7 @@
     // ช่องทะเบียน/คนขับเป็นช่องพิมพ์ค้นหา + เลือกจากรายการ (input + datalist) · รายการอยู่ใน <datalist> ด้านล่าง
     const plateList = `<datalist id="bk-plate-list"><option value="${BK_CLEAR}"></option>${bkPlateChoices().map((p) => `<option value="${esc(p)}"></option>`).join('')}</datalist>`;
     const driverList = `<datalist id="bk-driver-list"><option value="${BK_CLEAR}"></option>${bkDriverChoices().map((x) => `<option value="${esc(x.label)}"></option>`).join('')}</datalist>`;
-    const driverLabelOf = (id) => (bkDriverChoices().find((x) => x.id === id) || {}).label || '';
+    const driverLabelOf = (id) => (db.bkDrivers.find((x) => x.id === id) || {}).name || '';
     const flagged = shownRows.reduce((n, r) => n + Object.values(r.flags || {}).filter((f) => f && f !== 'ok').length, 0);
     const partial = trucks.filter((t) => t.status !== 'full' && t.status !== 'plan').length;
     const planCount = trucks.filter((t) => t.status === 'plan').length;
@@ -1745,6 +1752,8 @@
         const hit = isPlate ? bkResolve(text, bkPlateChoices(), (p) => p) : bkResolve(text, bkDriverChoices(), (x) => x.label);
         if (hit === undefined) {
           if (isPlate && bkNorm(text) === bkNorm(truck.plate)) return renderBooking();   // ค่าเดิมที่ไม่อยู่ในรายการแล้ว คงไว้
+          const many = isPlate ? 0 : bkDriverChoices().filter((x) => bkNorm(x.label).includes(bkNorm(text))).length;
+          if (many > 1) { toast(`"${text}" ตรงกับคนขับ ${many} รายการ — พิมพ์ให้ยาวขึ้น หรือเลือกจากรายการที่แสดง`, true); return renderBooking(); }
           toast(`ไม่พบ${isPlate ? 'ทะเบียน' : 'คนขับ'} "${text}" ในรายการ — เลือกจากรายการที่แสดง${isPlate ? ' หรือเพิ่มทะเบียนในกล่องฐานข้อมูล' : ' หรือเพิ่มคนขับในกล่องฐานข้อมูล'}`, true);
           return renderBooking();
         }
@@ -2125,7 +2134,7 @@
       const planRows = d.rows.filter((r) => r.owner === owner && r.plan);   // รถแผนของงานคุณนี้ที่ยังรอ HAWB
       // ลูกค้าส่งหลายตารางต่อวัน: ภาพใหม่ "ต่อท้าย" ของเดิม · แทนที่เฉพาะแถวที่ HAWB หรือ PACKING NO. ซ้ำกับภาพนี้ (นำเข้าภาพเดิมซ้ำ)
       const seenHawb = new Set(res.rows.map((r) => r.hawb).filter(Boolean)), seenPack = new Set(res.rows.map((r) => r.packing).filter(Boolean));
-      const dup = new Set(d.rows.filter((r) => r.owner === owner && !r.plan && (seenHawb.has(r.hawb) || seenPack.has(r.packing))));
+      const dup = new Set(d.rows.filter((r) => r.owner === owner && !r.plan && (seenHawb.has(r.hawb) || seenPack.has(r.packing) || seenPack.has(r.hawb) || seenHawb.has(r.packing))));
       if (dup.size && !confirm(`${owner} วันที่ ${thDate(bkDate)} มี HAWB/Packing ซ้ำกับภาพนี้ ${dup.size} แถว (${[...dup].slice(0, 3).map((r) => r.hawb || r.packing).join(', ')}${dup.size > 3 ? ' …' : ''})\n\nตกลง = แทนที่แถวที่ซ้ำด้วยข้อมูลจากภาพนี้ (แถวอื่นยังอยู่)\nยกเลิก = ไม่นำเข้าภาพนี้`)) { prog.textContent = 'ยกเลิกการนำเข้า'; return; }
       const newRows = res.rows.map((r) => ({ hawb: r.hawb, packing: r.packing, ctn: r.ctn, owner, plate: '', driverId: '', seal: '', route, routeAuto: true, tid: '', flags: r.flags, orig: r.orig }));
       const used = new Set();
