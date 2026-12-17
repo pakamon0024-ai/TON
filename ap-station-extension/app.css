@@ -133,6 +133,8 @@ details.skipped summary { cursor: pointer; color: var(--ink-2); }
 .dot.delivery { background: var(--delivery); }
 .station-item .name { font-weight: 600; flex: 1; }
 .station-item .meta { font-size: 12px; color: var(--ink-3); margin-top: 3px; }
+.area-chip { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border: 1px solid #cfd8dc; border-radius: 10px; font-size: 12px; }
+.area-chip button { padding: 0 2px; }
 .station-item .actions { display: flex; gap: 6px; margin-top: 8px; }
 .tm-row { margin: 2px 0; white-space: nowrap; }
 .tm { display: inline-block; padding: 1px 7px; border-radius: 6px; font-weight: 700; font-variant-numeric: tabular-nums; }

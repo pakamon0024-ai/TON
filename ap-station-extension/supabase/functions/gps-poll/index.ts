@@ -26,6 +26,15 @@ export function plateMatches(a, b) {
   return !!x && !!y && (x === y || y.includes(x) || x.includes(y));
 }
 
+// สถานีเดียวมีได้หลายพื้นที่: polygon = พื้นที่หลัก · areas = พื้นที่เพิ่ม (สำเนาจาก lib/geo.js)
+const polygonsOf = (st) => (st && st.polygon && st.polygon.length >= 3 ? [st.polygon, ...(st.areas || []).filter((a) => a && a.length >= 3)] : []);
+const inStation = (st, lat, lng) => polygonsOf(st).some((p) => pointInPolygon(lat, lng, p));
+function spanOnStation(lat1, lng1, lat2, lng2, st) {
+  let tIn = Infinity, tOut = -Infinity;
+  for (const p of polygonsOf(st)) { const s = segmentPolygonSpan(lat1, lng1, lat2, lng2, p); if (s) { tIn = Math.min(tIn, s.tIn); tOut = Math.max(tOut, s.tOut); } }
+  return tIn <= tOut ? { tIn, tOut } : null;
+}
+
 // เส้นตรงจุด 1 → จุด 2 ตัดผ่าน polygon ไหม คืน { tIn, tOut } หรือ null (สำเนาจาก lib/geo.js)
 function segmentPolygonSpan(lat1, lng1, lat2, lng2, polygon) {
   if (!polygon || polygon.length < 3) return null;
@@ -46,7 +55,7 @@ function segmentPolygonSpan(lat1, lng1, lat2, lng2, polygon) {
 const inside = (st, lat, lng, obs) => {
   if (!st || !st.polygon) return false;
   if (obs && obs.virt) return st.id === obs.virt.id && obs.virt.inside;
-  return pointInPolygon(lat, lng, st.polygon);
+  return inStation(st, lat, lng);
 };
 
 // รถเพิ่งออกจากสถานีแล้วกลับเข้ามาอีก (วนรอบนอก) · เที่ยว SGL ไม่นับ เพราะรอบถัดไปของรถคันเดียวกันอาจเข้าสถานีเดียวกันจริง
@@ -64,7 +73,7 @@ function candidate(trip, pickup, delivery, lat, lng, obs, prev) {
     case 'waiting_pickup':
       if (pickup && at(pickup)) return { status: 'at_pickup', type: 'pick_in', stationId: pickup.id };
       // พลาดจุดรับ: รถเข้าจุดส่งก่อน (ต้องเห็นรถอยู่นอกจุดส่งมาก่อน ไม่ใช่จอดค้างจากเที่ยวก่อน) → จับจุดส่งต่อเลย จุดรับเป็น "ไม่ทราบเวลา"
-      if (!trip.noSkip && delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !pointInPolygon(prev.lat, prev.lng, delivery.polygon || [])))) {
+      if (!trip.noSkip && delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !inStation(delivery, prev.lat, prev.lng)))) {
         return { status: 'at_delivery', type: 'del_in', stationId: delivery.id };
       }
       return null;
@@ -134,8 +143,8 @@ export function applyPosition(trip, stations, pos) {
       const hits = [];
       for (const st of [pickup, delivery]) {
         if (!st || !st.polygon || hits.some((h) => h.st.id === st.id)) continue;
-        if (pointInPolygon(prev.lat, prev.lng, st.polygon) || pointInPolygon(pos.lat, pos.lng, st.polygon)) continue;
-        const span = segmentPolygonSpan(prev.lat, prev.lng, pos.lat, pos.lng, st.polygon);
+        if (inStation(st, prev.lat, prev.lng) || inStation(st, pos.lat, pos.lng)) continue;
+        const span = spanOnStation(prev.lat, prev.lng, pos.lat, pos.lng, st);
         if (span) hits.push({ st, ...span });
       }
       hits.sort((a, b) => a.tIn - b.tIn);

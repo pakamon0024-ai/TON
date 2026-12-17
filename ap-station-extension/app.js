@@ -4,10 +4,10 @@
 
   // ป้ายสถานะที่แสดง: รถยังไม่ออกจากจุดรับ (ทั้งยังไม่ถึงและอยู่ในสถานี) = รอขึ้นงาน, ยังไม่ออกจากจุดส่ง = รอลงงาน
   const STATUS = {
-    waiting_pickup: 'รอขึ้นงาน',
+    waiting_pickup: 'กำลังไปรับงาน',
     at_pickup: 'รอขึ้นงาน',
     pending_pickup_entry: 'รอกรอกขึ้นงาน',
-    waiting_delivery: 'รอส่งงาน',
+    waiting_delivery: 'กำลังไปส่งงาน',
     at_delivery: 'รอลงงาน',
     pending_delivery_entry: 'รอบันทึกเว็บลูกค้า',
     done: 'บันทึกเว็บลูกค้าแล้ว',
@@ -16,7 +16,7 @@
   };
   // ตัวเลือกในหน้าแก้ไข ต้องแยกให้ชัดเพราะป้ายซ้ำกันได้
   const EDIT_STATUS = {
-    waiting_pickup: 'รอขึ้นงาน (ยังไม่ถึงจุดรับ)',
+    waiting_pickup: 'กำลังไปรับงาน (ยังไม่ถึงจุดรับ)',
     at_pickup: 'รอขึ้นงาน (อยู่ในจุดรับ)',
     pending_pickup_entry: STATUS.pending_pickup_entry,
     waiting_delivery: STATUS.waiting_delivery,
@@ -27,6 +27,18 @@
     cancelled: STATUS.cancelled + ' (GPS เลิกติดตาม)'
   };
   const statusLabel = (s) => STATUS[s] || s;
+  // ตัวกรองสถานะในหน้าเที่ยวงาน แบ่งตามตำแหน่งของรถ (หลายสถานะรวมเป็นขั้นเดียวได้)
+  const PHASE = {
+    waiting_pickup: 'กำลังไปรับงาน',        // ยังไม่ถึงจุดรับ
+    at_pickup: 'รอขึ้นงาน',                 // เข้าจุดรับแล้วแต่ยังไม่ออก
+    pending_pickup_entry: 'กำลังไปส่งงาน',   // ออกจุดรับแล้ว ยังไม่ถึงจุดส่ง
+    waiting_delivery: 'กำลังไปส่งงาน',
+    at_delivery: 'รอลงงาน',                 // เข้าจุดส่งแล้วแต่ยังไม่ออก
+    pending_delivery_entry: 'ลงงานแล้ว',     // ออกจากจุดส่งแล้ว
+    done: 'ลงงานแล้ว'
+  };
+  const PHASE_ORDER = ['กำลังไปรับงาน', 'รอขึ้นงาน', 'กำลังไปส่งงาน', 'รอลงงาน', 'ลงงานแล้ว'];
+  const phaseOf = (s) => PHASE[s] || statusLabel(s);   // รอคิว/ยกเลิก ใช้ป้ายของตัวเอง
 
   let db = await Store.load();
   let importState = null;
@@ -108,13 +120,32 @@
     const day = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     return hhmm(iso) + (day !== tripDate ? ` (${+day.slice(8)}/${+day.slice(5, 7)})` : '');
   }
+  // ตำแหน่งปัจจุบัน: พิกัด (กดเปิดแผนที่) · ความเร็ว · นอกสถานีให้บอกสถานีที่ใกล้ที่สุด · ไม่ส่งพิกัดไปที่ไหนจนกว่าผู้ใช้กดลิงก์
+  function currentPlace(t, hit) {
+    const p = t.lastPos;
+    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return '';
+    let near = '';
+    if (!hit) {
+      let best = null;
+      for (const s of db.stations) {
+        if (!s.polygon) continue;
+        const m = Geo.distToStationM(s, p.lat, p.lng);
+        if (m != null && (!best || m < best.m)) best = { s, m };
+      }
+      if (best) near = ` · ใกล้ ${esc(best.s.name)} ${best.m < 1000 ? Math.round(best.m) + ' ม.' : (best.m / 1000).toFixed(1) + ' กม.'}`;
+    }
+    const speed = Number(p.speed) > 0 ? ` · ${Math.round(p.speed)} กม./ชม.` : ' · จอด';
+    const xy = `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
+    return `<div>📍 <a href="https://www.google.com/maps?q=${xy}" target="_blank" rel="noopener" title="เปิดตำแหน่งล่าสุดใน Google Maps">${xy.replace(',', ', ')}</a><span class="muted">${near}${speed}</span></div>`;
+  }
+
   function gpsTimes(t) {
     const at = (type) => hhmmDay(((t.events || []).find((e) => e.type === type) || {}).at, t.date);
     let where = '';
     if (t.lastPos) {
-      const hit = db.stations.find((s) => s.polygon && Geo.pointInPolygon(t.lastPos.lat, t.lastPos.lng, s.polygon));
+      const hit = db.stations.find((s) => Geo.inStation(s, t.lastPos.lat, t.lastPos.lng));
       where = `<div class="muted">ล่าสุด ${hhmmDay(t.lastPos.time, t.date)} · ${hit ? 'ใน ' + esc(hit.name) : 'นอกสถานี'}` +
-        `${t.pending ? ` · รอยืนยัน ${t.pending.count}` : ''}</div>`;
+        `${t.pending ? ` · รอยืนยัน ${t.pending.count}` : ''}</div>` + currentPlace(t, hit);
       const e = Detect.eta(t, db.stations, db.settings);
       if (e) {
         const [clat, clng] = e.center;
@@ -526,11 +557,11 @@
     const hawbCount = trips.reduce((s, t) => s + t.hawbs.length, 0);
     const byStatus = {};
     // นับตามป้ายที่แสดง (รอขึ้นงานรวมทั้งยังไม่ถึงและอยู่ในจุดรับ)
-    trips.forEach((t) => { const l = statusLabel(t.status); byStatus[l] = (byStatus[l] || 0) + 1; });
+    trips.forEach((t) => { const l = phaseOf(t.status); byStatus[l] = (byStatus[l] || 0) + 1; });
     if (statusFilter && !byStatus[statusFilter]) statusFilter = ''; // สถานะนี้ไม่มีเที่ยวเหลือแล้ว
-    const shown = statusFilter ? trips.filter((t) => statusLabel(t.status) === statusFilter) : trips;
+    const shown = statusFilter ? trips.filter((t) => phaseOf(t.status) === statusFilter) : trips;
     // ชิปสถานะกดเลือกได้ (กดซ้ำ = ยกเลิก) เรียงตามลำดับขั้นงาน
-    const labels = [...new Set(Object.keys(STATUS).map(statusLabel))];
+    const labels = [...new Set([...PHASE_ORDER, ...Object.keys(STATUS).map(phaseOf)])];
     const ordered = labels.filter((l) => byStatus[l]).concat(Object.keys(byStatus).filter((l) => !labels.includes(l)));
     $('trips-summary').innerHTML =
       `<button class="chip chip-btn${statusFilter ? '' : ' on'}" data-status="">ทั้งหมด <b>${trips.length}</b></button><span class="chip">HAWB <b>${hawbCount}</b></span>` +
@@ -850,13 +881,15 @@
     layerGroup.clearLayers();
     const bounds = [];
     for (const s of db.stations) {
-      if (!s.polygon || (drawing && drawing.stationId === s.id)) continue;
-      const poly = L.polygon(s.polygon, {
-        color: STATION_COLOR, weight: s.id === selectedStationId ? 4 : 2, fillOpacity: 0.18
-      }).bindTooltip(s.name, { permanent: true, direction: 'center', className: '' });
-      poly.on('click', () => { if (!drawing) selectStation(s.id); });
-      layerGroup.addLayer(poly);
-      s.polygon.forEach((p) => bounds.push(p));
+      Geo.polygonsOf(s).forEach((pg, i) => {
+        if (drawing && drawing.stationId === s.id && drawing.index === i) return;   // พื้นที่ที่กำลังวาด/แก้ แสดงในชั้นวาดแทน
+        const poly = L.polygon(pg, {
+          color: STATION_COLOR, weight: s.id === selectedStationId ? 4 : 2, fillOpacity: 0.18
+        }).bindTooltip(s.name, { permanent: true, direction: 'center', className: '' });
+        poly.on('click', () => { if (!drawing) selectStation(s.id); });
+        layerGroup.addLayer(poly);
+        pg.forEach((p) => bounds.push(p));
+      });
     }
     if (fit && bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
   }
@@ -865,17 +898,30 @@
     const list = $('station-list');
     list.innerHTML = db.stations.map((s) => {
       const has = s.polygon && s.polygon.length >= 3;
-      const area = has ? Math.round(Geo.areaSqm(s.polygon)).toLocaleString('th-TH') + ' ตร.ม.' : '';
+      const polys = Geo.polygonsOf(s);
+      const area = has ? Math.round(polys.reduce((sum, p) => sum + Geo.areaSqm(p), 0)).toLocaleString('th-TH') + ' ตร.ม.' : '';
+      const extra = (s.areas || []).map((a, k) => `<span class="area-chip">พื้นที่ ${k + 2} <button class="linklike" data-area-edit="${esc(s.id)}:${k + 1}" title="แก้พื้นที่นี้">✎</button><button class="linklike" data-area-del="${esc(s.id)}:${k + 1}" title="ลบพื้นที่นี้">✕</button></span>`).join('');
       return `<div class="station-item${s.id === selectedStationId ? ' sel' : ''}" data-id="${esc(s.id)}">
         <div class="row1"><span class="dot pickup"></span><span class="name">${esc(s.name)}</span>
           ${has ? '<span class="tag ok">วาดแล้ว</span>' : '<span class="tag miss">ยังไม่ได้วาด</span>'}</div>
-        <div class="meta">${[s.fixed ? 'สถานีหลัก' : '', has ? `${s.polygon.length} มุม · ${area}` : ''].filter(Boolean).join(' · ')}</div>
+        <div class="meta">${[s.fixed ? 'สถานีหลัก' : '', has ? (polys.length > 1 ? `${polys.length} พื้นที่` : `${s.polygon.length} มุม`) + ` · ${area}` : ''].filter(Boolean).join(' · ')}</div>
         <div class="actions">
           <button class="btn small" data-draw="${esc(s.id)}">${has ? 'แก้ polygon' : 'วาด polygon'}</button>
-          ${has ? `<button class="btn small" data-zoom="${esc(s.id)}">ดูบนแผนที่</button>` : ''}
+          ${has ? `<button class="btn small" data-add-area="${esc(s.id)}" title="เพิ่มพื้นที่อีกจุดของสถานีชื่อเดียวกัน (เช่น อีกประตู/อีกลาน)">＋ เพิ่มพื้นที่</button><button class="btn small" data-zoom="${esc(s.id)}">ดูบนแผนที่</button>` : ''}
           ${!s.fixed ? `<button class="btn small ghost danger" data-remove="${esc(s.id)}">ลบ</button>` : ''}
-        </div></div>`;
+        </div>${extra ? `<div class="meta">${extra}</div>` : ''}</div>`;
     }).join('');
+    list.querySelectorAll('[data-add-area]').forEach((b) => b.addEventListener('click', () => startDrawing(b.dataset.addArea, -1)));
+    list.querySelectorAll('[data-area-edit]').forEach((b) => b.addEventListener('click', () => { const [id, k] = b.dataset.areaEdit.split(':'); startDrawing(id, Number(k)); }));
+    list.querySelectorAll('[data-area-del]').forEach((b) => b.addEventListener('click', async () => {
+      const [id, k] = b.dataset.areaDel.split(':'), s = stationById(id);
+      if (!s || !confirm(`ลบพื้นที่ ${Number(k) + 1} ของ "${s.name}"?`)) return;
+      s.areas.splice(Number(k) - 1, 1);
+      if (!s.areas.length) delete s.areas;
+      s.updatedAt = new Date().toISOString();
+      await persist(['stations']);
+      renderStations(); drawStations(false);
+    }));
     list.querySelectorAll('.station-item').forEach((el) => el.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
       selectStation(el.dataset.id);
@@ -890,21 +936,24 @@
     const s = stationById(id);
     renderStations();
     drawStations(false);
-    if (s && s.polygon) map.fitBounds(s.polygon, { padding: [60, 60], maxZoom: 18 });
+    if (s && s.polygon) map.fitBounds(Geo.polygonsOf(s).flat(), { padding: [60, 60], maxZoom: 18 });
   }
 
-  function startDrawing(id) {
+  // index: 0 = พื้นที่หลัก · 1.. = พื้นที่เพิ่ม (areas[index-1]) · -1 = เพิ่มพื้นที่ใหม่
+  function startDrawing(id, index = 0) {
     if (drawing && !confirm('ยกเลิก polygon ที่กำลังวาดอยู่?')) return;
     const s = stationById(id);
-    drawing = { stationId: id, points: s.polygon ? s.polygon.map((p) => p.slice()) : [] };
+    const src = index === 0 ? s.polygon : index > 0 ? (s.areas || [])[index - 1] : null;
+    drawing = { stationId: id, index, points: src ? src.map((p) => p.slice()) : [] };
     selectedStationId = id;
     $('draw-tools').classList.remove('hidden');
-    $('draw-title').textContent = 'กำลังวาด: ' + s.name;
+    $('draw-title').textContent = 'กำลังวาด: ' + s.name + (index === 0 ? '' : ` — พื้นที่ ${index < 0 ? Geo.polygonsOf(s).length + 1 : index + 1}`);
     $('map').classList.add('drawing');
     renderStations();
     drawStations(false);
     renderDrawing();
-    if (s.polygon) map.fitBounds(s.polygon, { padding: [60, 60], maxZoom: 18 });
+    if (src) map.fitBounds(src, { padding: [60, 60], maxZoom: 18 });
+    else if (s.polygon) map.fitBounds(s.polygon, { padding: [60, 60], maxZoom: 18 });
   }
 
   function renderDrawing() {
@@ -946,9 +995,12 @@
     if (!drawing || drawing.points.length < 3) return;
     const s = stationById(drawing.stationId);
     // เตือนถ้าทับกับสถานีอื่น
-    const overlap = db.stations.find((o) => o.id !== s.id && o.polygon && drawing.points.some((p) => Geo.pointInPolygon(p[0], p[1], o.polygon)));
+    const overlap = db.stations.find((o) => o.id !== s.id && drawing.points.some((p) => Geo.inStation(o, p[0], p[1])));
     if (overlap && !confirm(`polygon นี้ทับกับ "${overlap.name}" ยืนยันบันทึก?`)) return;
-    s.polygon = drawing.points.map((p) => p.slice());
+    const pts = drawing.points.map((p) => p.slice());
+    if (drawing.index === 0) s.polygon = pts;
+    else if (drawing.index > 0) (s.areas = s.areas || [])[drawing.index - 1] = pts;
+    else s.areas = [...(s.areas || []), pts];
     s.updatedAt = new Date().toISOString();
     await persist(['stations']);
     toast('บันทึก polygon ' + s.name + ' แล้ว');
@@ -986,7 +1038,7 @@
   $('test-btn').addEventListener('click', () => {
     const ll = Geo.parseLatLng($('test-input').value);
     if (!ll) return toast('รูปแบบพิกัดไม่ถูกต้อง', true);
-    const hits = db.stations.filter((s) => s.polygon && Geo.pointInPolygon(ll[0], ll[1], s.polygon));
+    const hits = db.stations.filter((s) => Geo.inStation(s, ll[0], ll[1]));
     $('test-result').textContent = hits.length ? '✓ อยู่ใน: ' + hits.map((h) => h.name).join(', ') : '✗ ไม่อยู่ในสถานีใด';
     $('test-result').style.color = hits.length ? 'var(--ok)' : 'var(--err)';
     if (testMarker) testMarker.remove();

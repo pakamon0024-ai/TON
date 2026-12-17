@@ -16,7 +16,7 @@
   const inside = (st, lat, lng, obs) => {
     if (!st || !st.polygon) return false;
     if (obs && obs.virt) return st.id === obs.virt.id && obs.virt.inside;
-    return Geo.pointInPolygon(lat, lng, st.polygon);
+    return Geo.inStation(st, lat, lng);
   };
 
   // รถเพิ่งออกจากสถานีแล้วกลับเข้ามาอีก (วนรอบนอก) · เที่ยว SGL ไม่นับ เพราะรอบถัดไปของรถคันเดียวกันอาจเข้าสถานีเดียวกันจริง
@@ -34,7 +34,7 @@
       case 'waiting_pickup':
         if (pickup && at(pickup)) return { status: 'at_pickup', type: 'pick_in', stationId: pickup.id };
         // พลาดจุดรับ: รถเข้าจุดส่งก่อน (ต้องเห็นรถอยู่นอกจุดส่งมาก่อน ไม่ใช่จอดค้างจากเที่ยวก่อน) → จับจุดส่งต่อเลย จุดรับเป็น "ไม่ทราบเวลา"
-        if (!trip.noSkip && delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !Geo.pointInPolygon(prev.lat, prev.lng, delivery.polygon || [])))) {
+        if (!trip.noSkip && delivery && at(delivery) && (obs.virt || (trip.pending && trip.pending.status === 'at_delivery') || (prev && !Geo.inStation(delivery, prev.lat, prev.lng)))) {
           return { status: 'at_delivery', type: 'del_in', stationId: delivery.id };
         }
         return null;
@@ -104,8 +104,8 @@
         const hits = [];
         for (const st of [pickup, delivery]) {
           if (!st || !st.polygon || hits.some((h) => h.st.id === st.id)) continue;
-          if (Geo.pointInPolygon(prev.lat, prev.lng, st.polygon) || Geo.pointInPolygon(pos.lat, pos.lng, st.polygon)) continue;
-          const span = Geo.segmentPolygonSpan(prev.lat, prev.lng, pos.lat, pos.lng, st.polygon);
+          if (Geo.inStation(st, prev.lat, prev.lng) || Geo.inStation(st, pos.lat, pos.lng)) continue;
+          const span = Geo.spanOnStation(prev.lat, prev.lng, pos.lat, pos.lng, st);
           if (span) hits.push({ st, ...span });
         }
         hits.sort((a, b) => a.tIn - b.tIn);
@@ -179,8 +179,8 @@
     const st = targetStation(trip, stations);
     const p = trip.lastPos;
     if (!st || !st.polygon || !p) return null;
-    const center = Geo.centroid(st.polygon);
-    const meters = Geo.distToPolygonM(p.lat, p.lng, st.polygon);
+    const center = Geo.centroid(Geo.nearestPolygon(st, p.lat, p.lng));
+    const meters = Geo.distToStationM(st, p.lat, p.lng);
     if (meters == null || !center) return null;
     const speedKmh = p.speed >= MOVING_KMH ? p.speed : ((settings && settings.etaSpeedKmh) || 40);
     const km = (meters * ROAD_FACTOR) / 1000;

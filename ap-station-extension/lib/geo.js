@@ -90,7 +90,20 @@
     return tIn <= tOut ? { tIn, tOut } : null;
   }
 
-  const api = { pointInPolygon, areaSqm, parseLatLng, distanceM, centroid, distToPolygonM, segmentPolygonSpan };
+  // สถานีเดียวมีได้หลายพื้นที่ (เช่น หลายประตู/หลายลาน ใช้ชื่อเดียวกัน): polygon = พื้นที่หลัก · areas = พื้นที่เพิ่ม
+  const polygonsOf = (st) => (st && st.polygon && st.polygon.length >= 3 ? [st.polygon, ...(st.areas || []).filter((a) => a && a.length >= 3)] : []);
+  const inStation = (st, lat, lng) => polygonsOf(st).some((p) => pointInPolygon(lat, lng, p));
+  const distToStationM = (st, lat, lng) => polygonsOf(st).reduce((m, p) => Math.min(m, distToPolygonM(lat, lng, p)), Infinity);
+  // พื้นที่ของสถานีที่ใกล้จุดนี้ที่สุด (ใช้หาจุดกลางสำหรับ ETA)
+  const nearestPolygon = (st, lat, lng) => polygonsOf(st).sort((a, b) => distToPolygonM(lat, lng, a) - distToPolygonM(lat, lng, b))[0] || null;
+  // เส้นตรงตัดผ่านพื้นที่ใดของสถานี: รวมเป็นช่วงเดียว (เข้าที่แรกสุด · ออกที่หลังสุด)
+  function spanOnStation(lat1, lng1, lat2, lng2, st) {
+    let tIn = Infinity, tOut = -Infinity;
+    for (const p of polygonsOf(st)) { const s = segmentPolygonSpan(lat1, lng1, lat2, lng2, p); if (s) { tIn = Math.min(tIn, s.tIn); tOut = Math.max(tOut, s.tOut); } }
+    return tIn <= tOut ? { tIn, tOut } : null;
+  }
+
+  const api = { pointInPolygon, areaSqm, parseLatLng, distanceM, centroid, distToPolygonM, segmentPolygonSpan, polygonsOf, inStation, distToStationM, nearestPolygon, spanOnStation };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Geo = api;
 })(this);
