@@ -864,6 +864,19 @@ function ddbComputeContractEnd(installDate) {
   return d.toISOString().substring(0, 10);
 }
 
+// สถานะสัญญา: ถึง/เลยวันที่หมดสัญญาแล้ว = "ครบสัญญา" ; ยังไม่ครบ = "เหลือ N วัน" (นับจากวันนี้ถึงวันที่หมดสัญญา)
+function ddbContractStatusHtml(r) {
+  const end = r.contractEndDate || ddbComputeContractEnd(r.installDate);
+  if (!end) return '-';
+  const [y, m, d] = String(end).substring(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return '-';
+  const now = new Date();
+  const days = Math.round((new Date(y, m - 1, d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  if (days <= 0) return '<span style="color:var(--accent-red);font-weight:700;">ครบสัญญา</span>';
+  const color = days <= 90 ? '#f59e0b' : 'var(--accent-green)';
+  return '<span style="color:' + color + ';font-weight:600;">เหลือ ' + days.toLocaleString() + ' วัน</span>';
+}
+
 // พอกรอกวันที่ติดตั้ง คำนวณ "วันที่หมดสัญญา" ให้อัตโนมัติเป็นวันที่ติดตั้ง + 3 ปี (แก้ไขเองภายหลังได้ตามปกติ)
 function ddbAutoFillContractEnd(type) {
   const contractEnd = ddbComputeContractEnd(document.getElementById(`ddb-${type}-install-date`).value);
@@ -882,7 +895,7 @@ function ddbRenderList(type) {
   if (!tbody) return;
   const list = ddbFilteredList(type);
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">${ddbRecords[type].length === 0 ? 'ยังไม่มีข้อมูล' : 'ไม่พบรายการที่ค้นหา'}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">${ddbRecords[type].length === 0 ? 'ยังไม่มีข้อมูล' : 'ไม่พบรายการที่ค้นหา'}</td></tr>`;
     if (pagerEl) pagerEl.innerHTML = '';
     return;
   }
@@ -896,6 +909,7 @@ function ddbRenderList(type) {
       <td>${escapeHtml(r.simNo || '-')}</td>
       <td>${r.installDate ? formatDate(r.installDate) : '-'}</td>
       <td>${formatDate(r.contractEndDate || ddbComputeContractEnd(r.installDate))}</td>
+      <td>${ddbContractStatusHtml(r)}</td>
       <td>${r.removeDate ? formatDate(r.removeDate) : '-'}</td>
       <td>${escapeHtml(r.status || '-')}</td>
       <td>${escapeHtml(r.note || '-')}</td>
@@ -1012,8 +1026,8 @@ function ddbExportExcel(type) {
   const list = ddbFilteredList(type);
   if (list.length === 0) { showToast('ไม่มีข้อมูลให้ export', 'warning'); return; }
   const rows = [
-    ['ลำดับ', 'ทะเบียนรถ', 'ชื่อเจ้าของ', 'เลขซิม', 'วันที่ติดตั้ง', 'วันที่หมดสัญญา', 'วันที่ถอด', 'สถานะ', 'หมายเหตุ'],
-    ...list.map((r, i) => [i + 1, r.plate, r.owner || '', r.simNo || '', formatDMY(r.installDate), formatDMY(r.contractEndDate), formatDMY(r.removeDate), r.status || '', r.note || '']),
+    ['ลำดับ', 'ทะเบียนรถ', 'ชื่อเจ้าของ', 'เลขซิม', 'วันที่ติดตั้ง', 'วันที่หมดสัญญา', 'สถานะสัญญา', 'วันที่ถอด', 'สถานะ', 'หมายเหตุ'],
+    ...list.map((r, i) => [i + 1, r.plate, r.owner || '', r.simNo || '', formatDMY(r.installDate), formatDMY(r.contractEndDate), ddbContractStatusHtml(r).replace(/<[^>]+>/g, ''), formatDMY(r.removeDate), r.status || '', r.note || '']),
   ];
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
