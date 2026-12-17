@@ -2,6 +2,7 @@
 (function (root) {
   const Geo = root.Geo || require('./geo.js');
   const LOOP_BACK_MIN = 90; // รถออกจากสถานีแล้ววนกลับเข้าภายในกี่นาที ถือว่าเป็นรอบเดียวกัน (เวลาเข้า = ครั้งแรก · เวลาออก = ครั้งสุดท้าย)
+  const FALSE_EXIT_MIN = 720; // ย้อน "ออกหลอก" (ขยาย polygon ทีหลัง) ได้ภายในกี่นาทีหลังเวลาออกที่บันทึกไว้
   const CONFIRM = 2; // ต้องเจอผลตรงกันติดกัน 2 ครั้งถึงนับ กัน GPS กระโดด
 
   const normPlate = (s) => String(s || '').toLowerCase().replace(/[\s\-_.]/g, '');
@@ -20,10 +21,14 @@
   };
 
   // รถเพิ่งออกจากสถานีแล้วกลับเข้ามาอีก (วนรอบนอก) · เที่ยว SGL ไม่นับ เพราะรอบถัดไปของรถคันเดียวกันอาจเข้าสถานีเดียวกันจริง
-  const loopedBack = (trip, type, time) => {
+  // เวลาออกที่คนกรอกเองไม่แตะ
+  const loopedBack = (trip, type, time, st) => {
     const e = !trip.sgl && (trip.events || []).find((x) => x.type === type);
-    const gap = e ? Date.parse(time) - Date.parse(e.at) : -1;
-    return gap >= 0 && gap <= LOOP_BACK_MIN * 60000;
+    if (!e || (e.source !== 'gps' && e.source !== 'gps-path')) return false;
+    const gap = Date.parse(time) - Date.parse(e.at);
+    // "ออก" หลอก: จุดที่เคยบันทึกว่าออก อยู่ในขอบเขตสถานีปัจจุบัน (วาด polygon แคบไปแล้วมาขยายทีหลัง) → ย้อนกลับได้แม้เกินเวลาวนกลับ
+    const falseExit = e.source === 'gps' && Geo.inStation(st, e.lat, e.lng);
+    return gap >= 0 && gap <= (falseExit ? FALSE_EXIT_MIN : LOOP_BACK_MIN) * 60000;
   };
 
   // สถานะถัดไปที่ตำแหน่งนี้บ่งชี้ (หรือ null ถ้ายังไม่เปลี่ยน) พร้อมชนิดเหตุการณ์
@@ -42,14 +47,14 @@
         return pickup && !at(pickup) ? { status: 'pending_pickup_entry', type: 'pick_out', stationId: pickup.id } : null;
       case 'pending_pickup_entry':
         // วนกลับเข้าจุดรับใหม่ก่อนไปจุดส่ง: กลับเป็น "อยู่จุดรับ" เก็บเวลาเข้าครั้งแรกไว้ ครั้งหน้าที่ออกจะแทนเวลาออกเป็นครั้งสุดท้าย
-        if (pickup && at(pickup) && loopedBack(trip, 'pick_out', obs.time)) return { status: 'at_pickup', reenter: true, stationId: pickup.id };
+        if (pickup && at(pickup) && loopedBack(trip, 'pick_out', obs.time, pickup)) return { status: 'at_pickup', reenter: true, stationId: pickup.id };
         return delivery && at(delivery) ? { status: 'at_delivery', type: 'del_in', stationId: delivery.id } : null;
       case 'waiting_delivery':
         return delivery && at(delivery) ? { status: 'at_delivery', type: 'del_in', stationId: delivery.id } : null;
       case 'at_delivery':
         return delivery && !at(delivery) ? { status: 'pending_delivery_entry', type: 'del_out', stationId: delivery.id } : null;
       case 'pending_delivery_entry':
-        if (delivery && at(delivery) && loopedBack(trip, 'del_out', obs.time)) return { status: 'at_delivery', reenter: true, stationId: delivery.id };
+        if (delivery && at(delivery) && loopedBack(trip, 'del_out', obs.time, delivery)) return { status: 'at_delivery', reenter: true, stationId: delivery.id };
         return null;
       default:
         return null;
@@ -66,6 +71,8 @@
     if (trip.pending.count < CONFIRM) return null;
 
     if (c.reenter) {   // วนกลับเข้าสถานีเดิม: ไม่แตะเวลาเข้าครั้งแรก · คืนเหตุการณ์เพื่อให้ผู้เรียกบันทึกสถานะ
+      const gone = c.status === 'at_pickup' ? 'pick_out' : 'del_out';
+      trip.events = trip.events.filter((e) => e.type !== gone);   // รถยังอยู่ในสถานี จึงยังไม่มีเวลาออก · ออกจริงเมื่อไรค่อยบันทึกใหม่
       trip.status = c.status;
       delete trip.pending;
       return { type: 'reenter', stationId: c.stationId, at: obs.time, source: 'gps' };

@@ -140,7 +140,9 @@
   }
 
   function gpsTimes(t) {
-    const at = (type) => hhmmDay(((t.events || []).find((e) => e.type === type) || {}).at, t.date);
+    // รถยังอยู่ในสถานี = ยังไม่มีเวลาออก (เที่ยวที่วนกลับเข้ามาอาจมีเวลาออกเก่าค้างอยู่)
+    const stillIn = { at_pickup: 'pick_out', at_delivery: 'del_out' }[t.status];
+    const at = (type) => (type === stillIn ? '-' : hhmmDay(((t.events || []).find((e) => e.type === type) || {}).at, t.date));
     let where = '';
     if (t.lastPos) {
       const hit = db.stations.find((s) => Geo.inStation(s, t.lastPos.lat, t.lastPos.lng));
