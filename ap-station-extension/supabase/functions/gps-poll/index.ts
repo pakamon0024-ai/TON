@@ -4,6 +4,7 @@
 // เรียกโดย pg_cron ทุก 1 นาที (ดู supabase-cron.sql) · ตรรกะเดียวกับ lib/detect.js และ lib/gps.js ใน Extension
 // เขียนเป็น JavaScript ล้วน (ไม่มี type annotation) เพื่อให้ทดสอบด้วย Node ได้
 
+const LOOP_BACK_MIN = 90; // รถออกจากสถานีแล้ววนกลับเข้าภายในกี่นาที ถือว่าเป็นรอบเดียวกัน (เวลาเข้า = ครั้งแรก · เวลาออก = ครั้งสุดท้าย)
 const CONFIRM = 2;       // ต้องเจอผลตรงกันติดกัน 2 รอบถึงนับ
 const TRACK_DAYS = 2;    // ติดตามเที่ยวที่ยังไม่เสร็จย้อนหลังกี่วัน
 
@@ -48,6 +49,13 @@ const inside = (st, lat, lng, obs) => {
   return pointInPolygon(lat, lng, st.polygon);
 };
 
+// รถเพิ่งออกจากสถานีแล้วกลับเข้ามาอีก (วนรอบนอก) · เที่ยว SGL ไม่นับ เพราะรอบถัดไปของรถคันเดียวกันอาจเข้าสถานีเดียวกันจริง
+const loopedBack = (trip, type, time) => {
+  const e = !trip.sgl && (trip.events || []).find((x) => x.type === type);
+  const gap = e ? Date.parse(time) - Date.parse(e.at) : -1;
+  return gap >= 0 && gap <= LOOP_BACK_MIN * 60000;
+};
+
 // สถานะถัดไปที่ตำแหน่งนี้บ่งชี้ (หรือ null ถ้ายังไม่เปลี่ยน) พร้อมชนิดเหตุการณ์
 // prev = ตำแหน่งรอบก่อนหน้า (ใช้กันรถที่จอดค้างในสถานีส่งอยู่ก่อนเริ่มเที่ยว)
 function candidate(trip, pickup, delivery, lat, lng, obs, prev) {
@@ -63,10 +71,16 @@ function candidate(trip, pickup, delivery, lat, lng, obs, prev) {
     case 'at_pickup':
       return pickup && !at(pickup) ? { status: 'pending_pickup_entry', type: 'pick_out', stationId: pickup.id } : null;
     case 'pending_pickup_entry':
+      // วนกลับเข้าจุดรับใหม่ก่อนไปจุดส่ง: กลับเป็น "อยู่จุดรับ" เก็บเวลาเข้าครั้งแรกไว้ ครั้งหน้าที่ออกจะแทนเวลาออกเป็นครั้งสุดท้าย
+      if (pickup && at(pickup) && loopedBack(trip, 'pick_out', obs.time)) return { status: 'at_pickup', reenter: true, stationId: pickup.id };
+      return delivery && at(delivery) ? { status: 'at_delivery', type: 'del_in', stationId: delivery.id } : null;
     case 'waiting_delivery':
       return delivery && at(delivery) ? { status: 'at_delivery', type: 'del_in', stationId: delivery.id } : null;
     case 'at_delivery':
       return delivery && !at(delivery) ? { status: 'pending_delivery_entry', type: 'del_out', stationId: delivery.id } : null;
+    case 'pending_delivery_entry':
+      if (delivery && at(delivery) && loopedBack(trip, 'del_out', obs.time)) return { status: 'at_delivery', reenter: true, stationId: delivery.id };
+      return null;
     default:
       return null;
   }
@@ -80,6 +94,12 @@ function observe(trip, pickup, delivery, obs, prev) {
   else if (trip.pending && trip.pending.status === c.status) trip.pending.count++;
   else trip.pending = { status: c.status, count: 1, at: obs.time, lat: obs.lat, lng: obs.lng };
   if (trip.pending.count < CONFIRM) return null;
+
+  if (c.reenter) {   // วนกลับเข้าสถานีเดิม: ไม่แตะเวลาเข้าครั้งแรก · คืนเหตุการณ์เพื่อให้ผู้เรียกบันทึกสถานะ
+    trip.status = c.status;
+    delete trip.pending;
+    return { type: 'reenter', stationId: c.stationId, at: obs.time, source: 'gps' };
+  }
 
   const ev = { type: c.type, stationId: c.stationId, at: trip.pending.at, lat: trip.pending.lat, lng: trip.pending.lng, source: obs.virt ? 'gps-path' : 'gps' };
   trip.status = c.status;
