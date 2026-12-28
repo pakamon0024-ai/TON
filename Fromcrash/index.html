@@ -1998,6 +1998,7 @@
               <div class="filter-group"><label>ลานจอด (พิมพ์ค้นหาได้)</label><input type="text" class="fc" id="dm-yard" list="dm-yard-list" placeholder="ทุกลานจอด" autocomplete="off" oninput="dmRender()" /><datalist id="dm-yard-list"></datalist></div>
               <button class="btn-secondary" onclick="document.getElementById('dm-yard').value='';dmRender()">🔄 ล้างลานจอด</button>
               <button class="btn-secondary" onclick="dmToggleEditor()">✏️ กรอกยอดปีที่แล้ว</button>
+              <button class="btn-secondary" onclick="dmSaveImage()">📸 บันทึกภาพ</button>
             </div>
             <div id="dm-warn" style="display:none;margin:8px 0;padding:10px 14px;border-radius:10px;background:rgba(59,130,246,0.12);color:#1d4ed8;font-size:0.88rem;"></div>
 
@@ -2019,6 +2020,8 @@
               </div>
             </div>
 
+            <div id="dm-capture" class="inc-trouble-capture">
+            <h3 class="inc-trouble-title" id="dm-capture-title" style="display:none;"></h3>
             <div id="dm-cards" class="dm-cards"></div>
             <!-- แถวละ 1 กราฟยาวเต็มความกว้าง: Accident, Part damage; ตามด้วยลานจอด + หน่วยงาน (ปีนี้) -->
             <div class="chart-grid">
@@ -2028,6 +2031,7 @@
               <div class="chart-card"><div class="chart-title"><span>มูลค่าความเสียหาย ตามหน่วยงาน (ปีนี้)</span></div><div class="chart-box"><canvas id="dm-chart-bu"></canvas></div></div>
             </div>
             <div class="recent-table-wrap tk-table-wrap" id="dm-table-wrap" style="margin-top:14px;"></div>
+            </div>
           </div>
 
           <div class="subpage" id="inc-subpage-trouble">
@@ -5882,7 +5886,7 @@
   <script src="masterdata.js"></script>
   <script src="masterdata-sync.js"></script>
   <script src="incidents.js?v=20261212a"></script>
-  <script src="damage.js?v=20261228a"></script>
+  <script src="damage.js?v=20261228b"></script>
   <script src="photos.js"></script>
   <script src="issues.js"></script>
   <script src="complaints.js?v=20261211a"></script>

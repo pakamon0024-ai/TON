@@ -222,6 +222,32 @@ function dmRenderBreakdowns(year) {
   });
 }
 
+// ===== บันทึกภาพหน้าจอ (การ์ด + กราฟ + ตาราง ตามตัวกรองที่เลือก) =====
+async function dmSaveImage() {
+  const el = document.getElementById('dm-capture');
+  const title = document.getElementById('dm-capture-title');
+  if (!el || typeof html2canvas === 'undefined') { showToast('บันทึกภาพไม่ได้ (ยังโหลดไลบรารีไม่เสร็จ)', 'error'); return; }
+  const yard = document.getElementById('dm-yard')?.value.trim();
+  const root = document.documentElement, theme = root.getAttribute('data-theme');
+  title.textContent = `ความเสียหาย ปี ${dmThisYear()} เทียบปี ${dmBaseYear()}${yard ? ' · ลานจอด ' + yard : ''}`;
+  title.style.display = '';
+  root.setAttribute('data-theme', 'light'); // ให้ภาพออกมาพื้นขาวอ่านง่ายแม้เปิดธีมมืดอยู่
+  try {
+    await new Promise(r => setTimeout(r, 150));
+    const canvas = await html2canvas(el, { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' });
+    const link = document.createElement('a');
+    link.download = 'ความเสียหาย_' + dmThisYear() + (yard ? '_' + yard : '') + '_' + new Date().toISOString().slice(0, 10) + '.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showToast('บันทึกภาพเรียบร้อย', 'success');
+  } catch (e) {
+    showToast('สร้างภาพไม่ได้: ' + e.message, 'error');
+  } finally {
+    title.style.display = 'none';
+    if (theme) root.setAttribute('data-theme', theme); else root.removeAttribute('data-theme');
+  }
+}
+
 // ===== กรอกยอดปีที่แล้ว =====
 function dmToggleEditor(show) {
   const box = document.getElementById('dm-editor');
