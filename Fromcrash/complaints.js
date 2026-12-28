@@ -368,3 +368,32 @@ document.addEventListener('DOMContentLoaded', () => {
   cpRenderList();
   cpInit();
 });
+
+// ===== บันทึกภาพแดชบอร์ดข้อร้องเรียน (กราฟตามตัวกรองที่เลือก) =====
+async function cpSaveDashboardImage() {
+  const el = document.getElementById('cp-subpage-dashboard');
+  const title = document.getElementById('cp-dash-title');
+  if (!el || typeof html2canvas === 'undefined') { showToast('บันทึกภาพไม่ได้ (ยังโหลดไลบรารีไม่เสร็จ)', 'error'); return; }
+  const val = id => document.getElementById(id)?.value || '';
+  const parts = [val('cp-dash-month') && 'เดือน ' + val('cp-dash-month'), val('cp-dash-yard') && 'ลานจอด: ' + val('cp-dash-yard'),
+    val('cp-dash-bu') && 'หน่วยงาน: ' + val('cp-dash-bu')].filter(Boolean);
+  title.textContent = 'แดชบอร์ดข้อร้องเรียน' + (parts.length ? ' · ' + parts.join(' · ') : '');
+  title.style.display = '';
+  const bg = getComputedStyle(document.body).backgroundColor;
+  const savedScroll = window.scrollY;
+  try {
+    await new Promise(r => setTimeout(r, 120));
+    const canvas = await html2canvas(el, { scale: 2, useCORS: true, logging: false, backgroundColor: bg && bg !== 'rgba(0, 0, 0, 0)' ? bg : '#ffffff',
+      ignoreElements: e => e.dataset && e.dataset.noCapture === '1' });
+    const link = document.createElement('a');
+    link.download = 'แดชบอร์ดข้อร้องเรียน_' + new Date().toISOString().slice(0, 10) + '.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showToast('บันทึกภาพเรียบร้อย', 'success');
+  } catch (e) {
+    showToast('สร้างภาพไม่ได้: ' + e.message, 'error');
+  } finally {
+    title.style.display = 'none';
+    window.scrollTo(0, savedScroll);
+  }
+}
