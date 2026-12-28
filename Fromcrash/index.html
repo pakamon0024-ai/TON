@@ -15,7 +15,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261211a" />
+  <link rel="stylesheet" href="style.css?v=20261228a" />
   <script>
     // ตั้งค่า theme ก่อนวาดหน้าจอ เพื่อไม่ให้กระพริบธีมเดิมก่อนสลับ
     (function () {
@@ -4737,6 +4737,7 @@
 
           <!-- DASHBOARD SUBPAGE -->
           <div class="subpage active" id="gv-subpage-dashboard">
+            <div id="gv-dash-title" style="display:none;font-size:1.1rem;font-weight:700;margin-bottom:8px;"></div>
             <div class="filter-bar">
               <div class="filter-group">
                 <label>เดือน</label>
@@ -4764,6 +4765,7 @@
               </div>
               <div class="ctxt" id="gv-dash-count" style="color:var(--text-muted);font-size:0.82rem;align-self:center;">
               </div>
+              <button class="btn-secondary" data-no-capture="1" onclick="gvSaveDashboardImage()">📸 บันทึกภาพ</button>
             </div>
             <div class="chart-grid">
               <div class="chart-card">
@@ -5206,14 +5208,10 @@
               </div>
               <div class="fg">
                 <div class="flbl">สถานะ</div>
-                <select class="fc" id="fS" onchange="icRenderList()">
-                  <option value="">ทั้งหมด</option>
-                  <option value="0">เปิดเคส</option>
-                  <option value="1">รอตั้งเบิก</option>
-                  <option value="2">รอจ่าย</option>
-                  <option value="3">รอระบัดจ่าย</option>
-                  <option value="4">ปิดเคส ✓</option>
-                </select>
+                <div class="msel" id="fS-wrap">
+                  <button type="button" class="fc msel-btn" id="fS-btn" onclick="icToggleStatusMenu(event)">ทั้งหมด</button>
+                  <div class="msel-menu" id="fS-menu" style="display:none;" onclick="event.stopPropagation()"></div>
+                </div>
               </div>
               <div class="fg">
                 <div class="flbl">ลูกค้า</div><select class="fc" id="fC" onchange="icRenderList()">
@@ -5233,6 +5231,7 @@
                   oninput="debouncedRender('icRenderList')" style="min-width:180px;">
               </div>
               <button class="btn bs bxs" onclick="icClearFilters()">🔄 ล้าง</button>
+              <button class="btn bs bxs" onclick="icSaveListImage()">📸 บันทึกภาพ</button>
             </div>
             <div class="ctxt" id="lCount" style="margin-bottom:8px;"></div>
             <div class="twrap">
@@ -5882,7 +5881,7 @@
   <script src="app.js?v=20261209i"></script>
   <script src="poa.js?v=20261203a"></script>
   <script src="cache-db.js"></script>
-  <script src="claims.js"></script>
+  <script src="claims.js?v=20261228a"></script>
   <script src="masterdata.js"></script>
   <script src="masterdata-sync.js"></script>
   <script src="incidents.js?v=20261212a"></script>
@@ -5903,7 +5902,7 @@
   <script src="jointvehicle.js"></script>
   <script src="gpscctv.js?v=20261217a"></script>
   <script src="gcready.js"></script>
-  <script src="gpsviolation.js"></script>
+  <script src="gpsviolation.js?v=20261228a"></script>
   <script src="fuelrate.js"></script>
   <script src="backup.js"></script>
   <script src="records-sync.js?v=20261106c"></script>

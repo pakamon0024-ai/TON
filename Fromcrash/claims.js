@@ -391,17 +391,40 @@ function icRenderStatus() {
 // ═══════════════════════════════════════════
 // LIST / TABLE
 // ═══════════════════════════════════════════
+// ตัวกรองสถานะเลือกได้หลายสถานะ (ว่าง = ทั้งหมด)
+const icStatusSel = new Set();
+function icStatusSummary() {
+  if (!icStatusSel.size) return 'ทั้งหมด';
+  return [...icStatusSel].sort().map(i => SIF[i].l).join(', ');
+}
+function icRenderStatusMenu() {
+  const menu = document.getElementById('fS-menu'), btn = document.getElementById('fS-btn');
+  if (!menu || !btn) return;
+  menu.innerHTML = SIF.map((s, i) => `<label class="msel-item"><input type="checkbox" ${icStatusSel.has(i) ? 'checked' : ''} onchange="icToggleStatus(${i}, this.checked)" /> ${s.e} ${s.l}</label>`).join('')
+    + '<button type="button" class="msel-clear" onclick="icClearStatus()">ล้างที่เลือก (ทั้งหมด)</button>';
+  btn.textContent = icStatusSummary();
+  btn.title = icStatusSummary();
+}
+function icToggleStatus(i, on) { if (on) icStatusSel.add(i); else icStatusSel.delete(i); pgNo = 1; icRenderStatusMenu(); icRenderList(); }
+function icClearStatus() { icStatusSel.clear(); pgNo = 1; icRenderStatusMenu(); icRenderList(); }
+function icToggleStatusMenu(e) {
+  e.stopPropagation();
+  const menu = document.getElementById('fS-menu');
+  menu.style.display = menu.style.display === 'none' ? '' : 'none';
+}
+document.addEventListener('click', () => { const m = document.getElementById('fS-menu'); if (m) m.style.display = 'none'; });
+document.addEventListener('DOMContentLoaded', icRenderStatusMenu);
+
 function icFilter() {
   const yF = document.getElementById('fY').value;
   const dF = document.getElementById('fD').value;
-  const sF = document.getElementById('fS').value;
   const cF = document.getElementById('fC').value;
   const tF = document.getElementById('fT').value;
   const q  = (document.getElementById('fQ').value || '').toLowerCase();
   let f = claims;
   if (yF) f = f.filter(c => c.yard === yF);
   if (dF) f = f.filter(c => c.driver === dF);
-  if (sF !== '') f = f.filter(c => icGetStatus(c) === +sF);
+  if (icStatusSel.size) f = f.filter(c => icStatusSel.has(icGetStatus(c)));
   if (cF) f = f.filter(c => c.customer === cF);
   if (tF) f = f.filter(c => c.incidentType === tF);
   if (q) f = f.filter(c => ['plate','tmsNo','driver','customer','insurance','seq'].some(k => (String(c[k]||'')).toLowerCase().includes(q)));
@@ -465,7 +488,55 @@ function icRenderList() {
 }
 
 function icSetPage(p) { pgNo = p; icRenderList(); }
-function icClearFilters() { ['fY','fD','fS','fC','fT','fQ'].forEach(id => document.getElementById(id).value = ''); pgNo = 1; icRenderList(); }
+function icClearFilters() { ['fY','fD','fC','fT','fQ'].forEach(id => document.getElementById(id).value = ''); icStatusSel.clear(); icRenderStatusMenu(); pgNo = 1; icRenderList(); }
+
+// ===== บันทึกภาพรายการเคส (ตามตัวกรองที่เลือก ทุกหน้า) — ตัดเป็นภาพละ 25 รายการ =====
+async function icSaveListImage() {
+  const list = icFilter();
+  if (!list.length) { showToast('ไม่มีข้อมูลให้บันทึกภาพ', 'warning'); return; }
+  if (list.length > 300) { showToast(`มีข้อมูลตรงตัวกรอง ${list.length} รายการ เยอะเกินจะทำภาพ — กรุณากรองให้แคบลงก่อน`, 'warning'); return; }
+  const PAGE = 25, pages = Math.ceil(list.length / PAGE);
+  const today = new Date().toISOString().slice(0, 10);
+  const th = 'background:#e4e9f2;font-weight:700;padding:12px 14px;border:1px solid #cdd5e3;white-space:nowrap;';
+  const td = 'padding:11px 14px;border:1px solid #dde1ee;white-space:nowrap;';
+  const heads = ['#', 'วันที่เกิดเหตุ', 'ทะเบียน', 'ประเภทเหตุ', 'ประกัน', 'ลานจอด', 'พนักงาน', 'TMS', 'ลูกค้า', 'มูลค่าเรียกเก็บ', 'ประกันจ่าย', 'ส่วนต่าง', 'สถานะ'];
+  const filterText = [
+    'สถานะ: ' + icStatusSummary(),
+    document.getElementById('fY').value && 'ลานจอด: ' + document.getElementById('fY').value,
+    document.getElementById('fD').value && 'พนักงาน: ' + document.getElementById('fD').value,
+    document.getElementById('fC').value && 'ลูกค้า: ' + document.getElementById('fC').value,
+    document.getElementById('fT').value && 'ประเภทเหตุ: ' + document.getElementById('fT').value,
+  ].filter(Boolean).join(' · ');
+  const box = document.createElement('div');
+  box.style.cssText = "position:fixed;left:-5000px;top:0;background:#fff;color:#1a2540;padding:24px;font-family:'Kanit','Sarabun',sans-serif;font-size:20px;width:max-content;";
+  document.body.appendChild(box);
+  const savedScroll = window.scrollY;
+  let ok = true;
+  try {
+    for (let p = 0; p < pages; p++) {
+      const part = list.slice(p * PAGE, (p + 1) * PAGE);
+      const rows = part.map(c => {
+        const si = SIF[icGetStatus(c)], totC = icClaimTotal(c), totI = icInsTotal(c), diff = totC - totI;
+        const cells = [c.seq, icFmtDate(c.incidentDate), c.plate || '-', c.incidentType || '-', c.insurance || '-', c.yard || '-', c.driver || '-', c.tmsNo || '-', c.customer || '-',
+          totC ? '฿' + icFmtNum(totC) : '-', totI ? '฿' + icFmtNum(totI) : '-', (totC || totI) ? '฿' + icFmtNum(diff) : '-', si.e + ' ' + si.l];
+        return '<tr>' + cells.map(v => `<td style="${td}">${escapeHtml(String(v))}</td>`).join('') + '</tr>';
+      }).join('');
+      box.innerHTML = `<div style="font-size:30px;font-weight:700;margin-bottom:4px;">รายการเคลมประกันภัย${pages > 1 ? ` (ภาพที่ ${p + 1}/${pages})` : ''}</div>
+        <div style="font-size:18px;color:#5b6b88;margin-bottom:14px;">${escapeHtml(filterText)} · ทั้งหมด ${list.length} รายการ · จัดทำ ${today}</div>
+        <table style="border-collapse:collapse;"><thead><tr>${heads.map(x => `<th style="${th}">${x}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+      await new Promise(r => setTimeout(r, 120));
+      const canvas = await html2canvas(box, { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' });
+      const a = document.createElement('a');
+      a.download = 'เคลมประกันภัย_' + today + (pages > 1 ? `_${p + 1}-${pages}` : '') + '.png';
+      a.href = canvas.toDataURL('image/png');
+      a.click();
+      if (p < pages - 1) await new Promise(r => setTimeout(r, 400));
+    }
+  } catch (e) { ok = false; showToast('สร้างภาพไม่ได้: ' + e.message, 'error'); }
+  box.remove();
+  window.scrollTo(0, savedScroll);
+  if (ok) showToast(pages > 1 ? `บันทึกภาพเรียบร้อย ${pages} ภาพ` : 'บันทึกภาพเรียบร้อย', 'success');
+}
 
 // ═══════════════════════════════════════════
 // TRACKER

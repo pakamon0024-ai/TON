@@ -681,3 +681,32 @@ document.addEventListener('DOMContentLoaded', () => {
   if (dailyMonthEl) dailyMonthEl.value = new Date().toISOString().substring(0, 7);
   gvInit();
 });
+
+// ===== บันทึกภาพแดชบอร์ด (กราฟตามตัวกรองที่เลือก) =====
+async function gvSaveDashboardImage() {
+  const el = document.getElementById('gv-subpage-dashboard');
+  const title = document.getElementById('gv-dash-title');
+  if (!el || typeof html2canvas === 'undefined') { showToast('บันทึกภาพไม่ได้ (ยังโหลดไลบรารีไม่เสร็จ)', 'error'); return; }
+  const val = id => document.getElementById(id)?.value || '';
+  const parts = [val('gv-dash-month') && 'เดือน ' + val('gv-dash-month'), val('gv-dash-type') && 'ประเภท: ' + val('gv-dash-type'),
+    val('gv-dash-yard') && 'ลานจอด: ' + val('gv-dash-yard'), val('gv-dash-bu') && 'หน่วยงาน: ' + val('gv-dash-bu')].filter(Boolean);
+  title.textContent = 'แดชบอร์ดรายงานความผิด GPS' + (parts.length ? ' · ' + parts.join(' · ') : '');
+  title.style.display = '';
+  const bg = getComputedStyle(document.body).backgroundColor;
+  const savedScroll = window.scrollY;
+  try {
+    await new Promise(r => setTimeout(r, 120));
+    const canvas = await html2canvas(el, { scale: 2, useCORS: true, logging: false, backgroundColor: bg && bg !== 'rgba(0, 0, 0, 0)' ? bg : '#ffffff',
+      ignoreElements: e => e.dataset && e.dataset.noCapture === '1' });
+    const link = document.createElement('a');
+    link.download = 'แดชบอร์ดความผิดGPS_' + new Date().toISOString().slice(0, 10) + '.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showToast('บันทึกภาพเรียบร้อย', 'success');
+  } catch (e) {
+    showToast('สร้างภาพไม่ได้: ' + e.message, 'error');
+  } finally {
+    title.style.display = 'none';
+    window.scrollTo(0, savedScroll);
+  }
+}
