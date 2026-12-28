@@ -1995,6 +1995,8 @@
             <div class="filter-bar">
               <div class="filter-group"><label>ปีนี้ (ดึงจากบันทึก)</label><select id="dm-year" onchange="dmRender()"></select></div>
               <div class="filter-group"><label>ปีที่แล้ว (ยอดที่กรอกเอง)</label><select id="dm-base-year" onchange="dmRender()"></select></div>
+              <div class="filter-group"><label>ลานจอด (พิมพ์ค้นหาได้)</label><input type="text" class="fc" id="dm-yard" list="dm-yard-list" placeholder="ทุกลานจอด" autocomplete="off" oninput="dmRender()" /><datalist id="dm-yard-list"></datalist></div>
+              <button class="btn-secondary" onclick="document.getElementById('dm-yard').value='';dmRender()">🔄 ล้างลานจอด</button>
               <button class="btn-secondary" onclick="dmToggleEditor()">✏️ กรอกยอดปีที่แล้ว</button>
             </div>
             <div id="dm-warn" style="display:none;margin:8px 0;padding:10px 14px;border-radius:10px;background:rgba(59,130,246,0.12);color:#1d4ed8;font-size:0.88rem;"></div>
@@ -5880,7 +5882,7 @@
   <script src="masterdata.js"></script>
   <script src="masterdata-sync.js"></script>
   <script src="incidents.js?v=20261212a"></script>
-  <script src="damage.js"></script>
+  <script src="damage.js?v=20261228a"></script>
   <script src="photos.js"></script>
   <script src="issues.js"></script>
   <script src="complaints.js?v=20261211a"></script>

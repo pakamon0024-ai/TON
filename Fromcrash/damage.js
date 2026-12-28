@@ -25,6 +25,9 @@ function dmNum(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
 // ปีเปรียบเทียบ = ปีที่เลือก (ปีนี้) ; ปีที่แล้ว = ปีก่อนหน้า (แก้ได้ที่ช่อง "ปีที่แล้ว (ยอดที่กรอกเอง)")
 function dmThisYear() { return Number(document.getElementById('dm-year')?.value) || new Date().getFullYear(); }
 function dmBaseYear() { return Number(document.getElementById('dm-base-year')?.value) || (dmThisYear() - 1); }
+// ตัวกรองลานจอด (พิมพ์ค้นหาได้ ว่าง = ทุกลาน) — ตรงถ้าชื่อลานมีข้อความที่พิมพ์
+function dmYardQuery() { return (document.getElementById('dm-yard')?.value || '').trim().toLowerCase(); }
+function dmMatchYard(i) { const q = dmYardQuery(); return !q || (i.yard || '').toLowerCase().includes(q); }
 function dmMetric() { return 'amt'; } // เหลือเฉพาะมูลค่าความเสียหาย (บาท) ไม่มีจำนวนครั้งแล้ว
 
 function dmOnShown() {
@@ -35,6 +38,8 @@ function dmOnShown() {
   const years = new Set([cur, cur - 1, cur + 1]);
   incidents.forEach(i => { const y = Number((i.incidentDate || '').slice(0, 4)); if (y > 2000 && y < 2100) years.add(y); });
   Object.keys(dmBaseline).forEach(y => years.add(Number(y)));
+  const yl = document.getElementById('dm-yard-list');
+  if (yl) yl.innerHTML = (typeof mdYards !== 'undefined' ? mdYards : []).map(y => `<option value="${escapeHtml(y)}">`).join('');
   const opts = [...years].sort((a, b) => b - a).map(y => `<option value="${y}">${y}</option>`).join('');
   const prevYear = yearEl.value, prevBase = baseEl.value;
   yearEl.innerHTML = opts; baseEl.innerHTML = opts;
@@ -49,7 +54,7 @@ function dmThisYearSeries(year) {
   incidents.forEach(i => {
     if (!i.incidentDate) return;
     const d = new Date(i.incidentDate);
-    if (isNaN(d) || d.getFullYear() !== year) return;
+    if (isNaN(d) || d.getFullYear() !== year || !dmMatchYard(i)) return;
     const t = DM_TYPES.find(x => x.damageType === (i.damageType || 'Accident'));
     if (!t) return;
     const m = d.getMonth();
@@ -63,10 +68,12 @@ function dmSeries() {
   const thisY = dmThisYear(), baseY = dmBaseYear();
   const metric = dmMetric();
   const cur = dmThisYearSeries(thisY);
-  const base = dmBaseline[baseY] || dmEmptyYear();
+  const byYard = !!dmYardQuery();
+  const base = byYard ? dmThisYearSeries(baseY) : (dmBaseline[baseY] || dmEmptyYear());
   const nowMonth = thisY === new Date().getFullYear() ? new Date().getMonth() : (thisY < new Date().getFullYear() ? 11 : -1);
   const pick = (src, key) => (src[key] && src[key][metric]) ? src[key][metric] : dm12();
-  const res = { thisY, baseY, metric, nowMonth, hasBase: !!dmBaseline[baseY] };
+  const baseHasData = byYard && incidents.some(i => { const d = new Date(i.incidentDate); return !isNaN(d) && d.getFullYear() === baseY && dmMatchYard(i); });
+  const res = { thisY, baseY, metric, nowMonth, byYard, hasBase: byYard ? baseHasData : !!dmBaseline[baseY] };
   DM_TYPES.forEach(t => {
     res[t.key] = { base: pick(base, t.key).map(dmNum), cur: pick(cur, t.key).map(dmNum) };
   });
@@ -112,8 +119,15 @@ function dmRender() {
 
   const warn = document.getElementById('dm-warn');
   if (warn) {
-    warn.style.display = s.hasBase ? 'none' : '';
-    warn.textContent = s.hasBase ? '' : `ℹ️ ยังไม่ได้กรอกยอดของปี ${s.baseY} — กดปุ่ม "✏️ กรอกยอดปีที่แล้ว" เพื่อใส่ยอดรายเดือน`;
+    if (s.byYard) {
+      warn.style.display = '';
+      warn.textContent = s.hasBase
+        ? `ℹ️ กรองลานจอด "${document.getElementById('dm-yard').value.trim()}" — ปี ${s.baseY} คำนวณจากบันทึกอุบัติเหตุของลานนี้ (ไม่ใช้ยอดที่กรอกเอง เพราะยอดที่กรอกไม่ได้แยกลานจอด)`
+        : `ℹ️ กรองลานจอด "${document.getElementById('dm-yard').value.trim()}" — ไม่พบบันทึกอุบัติเหตุปี ${s.baseY} ของลานนี้ จึงแสดงเป็น 0 (ยอดที่กรอกเองไม่ได้แยกลานจอด)`;
+    } else {
+      warn.style.display = s.hasBase ? 'none' : '';
+      warn.textContent = s.hasBase ? '' : `ℹ️ ยังไม่ได้กรอกยอดของปี ${s.baseY} — กดปุ่ม "✏️ กรอกยอดปีที่แล้ว" เพื่อใส่ยอดรายเดือน`;
+    }
   }
 
   // ตารางรายเดือน
@@ -149,7 +163,7 @@ function dmRender() {
       data: {
         labels: DM_MONTHS,
         datasets: [
-          { label: `ปี ${s.baseY} (กรอกเอง)`, data: d.base, backgroundColor: 'rgba(148,163,184,0.75)', borderRadius: 4 },
+          { label: `ปี ${s.baseY} (${s.byYard ? 'จากบันทึก' : 'กรอกเอง'})`, data: d.base, backgroundColor: 'rgba(148,163,184,0.75)', borderRadius: 4 },
           { label: `ปี ${s.thisY}`, data: d.cur.map((v, i) => i > upto ? null : v), backgroundColor: t.color, borderRadius: 4 },
         ],
       },
@@ -175,7 +189,7 @@ function dmRenderBreakdowns(year) {
     const map = {};
     incidents.forEach(i => {
       const d = new Date(i.incidentDate);
-      if (isNaN(d) || d.getFullYear() !== year) return;
+      if (isNaN(d) || d.getFullYear() !== year || !dmMatchYard(i)) return;
       const k = (i[field] || '').trim() || 'ไม่ระบุ';
       const t = DM_TYPES.find(x => x.damageType === (i.damageType || 'Accident'));
       if (!t) return;
